@@ -111,4 +111,4 @@ jobs:
       # everything they pull in, at the versions a fresh install gets today.
       # Without it, the audit covers the runner's own environment and says
       # nothing about supervis.
-      - run: pip-audit --strict --desc .
+      - run: pip-audit --strict --desc on .
