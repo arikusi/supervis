@@ -8,6 +8,11 @@ StreamDisplay.
 from rich.text import Text
 from textual.widgets import RichLog
 
+from ..claude import report_preview
+
+_CLAUDE = "#e87d3e"
+_STATUS_STYLES = {"done": f"bold {_CLAUDE}", "blocked": "bold yellow", "failed": "bold red"}
+
 
 class OutputLog(RichLog):
     """Main output area. Final, settled lines land here."""
@@ -23,11 +28,11 @@ class OutputLog(RichLog):
     def __init__(self, **kwargs) -> None:
         super().__init__(highlight=True, markup=True, wrap=True, **kwargs)
 
-    # ─── DeepSeek ────────────────────────────────────────────────────
+    # ─── Supervisor ──────────────────────────────────────────────────
 
-    def write_deepseek_done(self, content: str, cost_summary: str = "") -> None:
+    def write_supervisor_done(self, content: str, cost_summary: str = "") -> None:
         text = Text()
-        text.append("DeepSeek: ", style="bold cyan")
+        text.append("supervis: ", style="bold cyan")
         if content:
             text.append(content, style="cyan")
         else:
@@ -36,29 +41,93 @@ class OutputLog(RichLog):
             text.append(f"  [{cost_summary}]", style="dim")
         self.write(text)
 
-    def write_deepseek_error(self, error: str) -> None:
-        self.write(Text(f"[DeepSeek error: {error}]", style="yellow"))
+    def write_supervisor_error(self, error: str) -> None:
+        self.write(Text(f"[error: {error}]", style="yellow"))
 
-    def write_deepseek_retry(self, reason: str, wait: int) -> None:
+    def write_supervisor_retry(self, reason: str, wait: int) -> None:
         self.write(Text(f"[{reason}, retrying in {wait}s...]", style="dim yellow"))
 
     # ─── Claude ──────────────────────────────────────────────────────
 
-    def write_claude_start(self, prompt_preview: str) -> None:
+    def write_claude_start(self, prompt_preview: str, resumed: bool = False) -> None:
         t = Text()
-        t.append("┌─ Claude Code ", style="bold #e87d3e")
-        t.append(prompt_preview, style="dim #e87d3e")
+        t.append("┌─ Claude Code ", style=f"bold {_CLAUDE}")
+        if not resumed:
+            t.append("(new session) ", style=f"dim {_CLAUDE}")
+        t.append(prompt_preview, style=f"dim {_CLAUDE}")
         self.write(t)
 
     def write_claude_text(self, text: str) -> None:
-        self.write(Text(f"│ {text}", style="#e87d3e"))
+        self.write(Text(f"│ {text}", style=_CLAUDE))
 
     def write_claude_tool(self, label: str) -> None:
-        self.write(Text(f"│ ↳ {label}", style="dim #e87d3e"))
+        self.write(Text(f"│ ↳ {label}", style=f"dim {_CLAUDE}"))
 
-    def write_claude_done(self, tool_count: int) -> None:
-        suffix = f" ({tool_count} tool calls)" if tool_count else ""
-        self.write(Text(f"└─ done{suffix}", style="bold #e87d3e"))
+    def write_claude_quiet(self, seconds: int, waiting_on: str = "") -> None:
+        what = f", running {waiting_on}" if waiting_on else ""
+        self.write(Text(f"│ … still working ({seconds // 60}m{seconds % 60:02d}s quiet{what})", style=f"dim {_CLAUDE}"))
+
+    def write_claude_done(
+        self,
+        tool_count: int,
+        status: str = "done",
+        summary: str = "",
+        tool_errors: int = 0,
+        duration: float = 0.0,
+        already_shown: int = 0,
+    ) -> None:
+        bits = []
+        if tool_count:
+            failed = f", {tool_errors} failed" if tool_errors else ""
+            bits.append(f"{tool_count} tool calls{failed}")
+        if duration:
+            bits.append(f"{duration:.0f}s")
+        for line in report_preview(summary, already_shown):
+            self.write(Text(f"│ {line}", style=_CLAUDE))
+        t = Text()
+        t.append(f"└─ {status}", style=_STATUS_STYLES.get(status, "bold red"))
+        if bits:
+            t.append(f" ({', '.join(bits)})", style=f"dim {_CLAUDE}")
+        self.write(t)
+
+    # ─── Goal state ──────────────────────────────────────────────────
+
+    def write_verify_start(self, commands: list[str]) -> None:
+        self.write(Text(f"verify: running {len(commands)} command(s)…", style="dim"))
+
+    def write_verify_result(self, ok: bool, headline: str, checks: list[dict]) -> None:
+        t = Text()
+        t.append("verify: ", style="bold")
+        t.append(headline, style="bold green" if ok else "bold red")
+        for check in checks:
+            if check.get("exit_code") == 0:
+                t.append(f"\n  ✓ {check.get('command')}", style="green")
+            elif check.get("note") == "not run":
+                t.append(f"\n  – {check.get('command')} (not run)", style="dim")
+            else:
+                why = check.get("note") or f"exit code {check.get('exit_code')}"
+                t.append(f"\n  ✗ {check.get('command')} ({why})", style="red")
+        self.write(t)
+
+    def write_outcome(self, status: str, summary: str = "", verify: str = "") -> None:
+        styles = {"done": "bold green", "blocked": "bold yellow", "interrupted": "bold yellow"}
+        labels = {
+            "done": "✓ done",
+            "blocked": "■ blocked: supervis needs you",
+            "verify_failed": "✗ stopped: verify commands still failing",
+            "stuck": "✗ stuck",
+            "max_turns": "■ stopped at the turn limit",
+            "budget": "■ stopped at the cost limit",
+            "error": "✗ error",
+            "interrupted": "■ interrupted",
+        }
+        t = Text()
+        t.append(labels.get(status, status), style=styles.get(status, "bold red"))
+        if verify:
+            t.append(f"  (verify {verify})", style="dim")
+        if summary:
+            t.append(f"\n{summary}", style="cyan")
+        self.write(t)
 
     # ─── System / misc ───────────────────────────────────────────────
 

@@ -9,7 +9,7 @@ import pytest
 
 from supervis.events import Event, EventType, subscribe, unsubscribe
 from supervis.orchestrator import orchestrate
-from supervis.queue import MessageQueue
+from supervis.queue import RESET_SENTINEL, MessageQueue
 from supervis.session import Session
 
 SYSTEM = "you are supervis"
@@ -96,7 +96,7 @@ class TestReset:
         session = _make_session()
         session.messages = [{"role": "system", "content": "stale"}, {"role": "user", "content": "old"}]
         queue = MessageQueue()
-        queue.put("__RESET__")
+        queue.put(RESET_SENTINEL)
 
         loop = AsyncMock()
         await _drive(queue, session, loop)
@@ -105,14 +105,109 @@ class TestReset:
         loop.assert_not_awaited()
 
     @pytest.mark.asyncio
-    async def test_reset_inside_a_drained_batch_still_resets(self):
+    async def test_a_reset_wipes_what_was_typed_before_it(self):
+        """Typing a message and then /reset asks for a clean slate, not for that message replayed."""
         session = _make_session()
+        session.messages = [{"role": "system", "content": "stale"}, {"role": "user", "content": "old"}]
         queue = MessageQueue()
         queue.put("something")
-        queue.put("__RESET__")
+        queue.put(RESET_SENTINEL)
+
+        loop = AsyncMock()
+        await _drive(queue, session, loop)
+
+        assert session.messages == [{"role": "system", "content": SYSTEM}]
+        loop.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_what_is_typed_after_a_reset_runs_on_the_clean_session(self):
+        session = _make_session()
+        session.messages = [{"role": "system", "content": "stale"}, {"role": "user", "content": "old"}]
+        queue = MessageQueue()
+        queue.put("before")
+        queue.put(RESET_SENTINEL)
+        queue.put("after")
+        queue.put("and more")
+
+        loop = AsyncMock()
+        await _drive(queue, session, loop)
+
+        assert loop.await_count == 1
+        assert [m["content"] for m in session.messages] == [SYSTEM, "after\nand more"]
+
+    @pytest.mark.asyncio
+    async def test_a_reset_gives_the_session_a_new_id(self):
+        session = _make_session()
+        old_id = session.session_id
+        queue = MessageQueue()
+        queue.put(RESET_SENTINEL)
 
         await _drive(queue, session, AsyncMock())
-        assert session.messages[0]["content"] == SYSTEM
+        assert session.session_id != old_id
+
+
+class TestSessionWiring:
+    @pytest.mark.asyncio
+    async def test_a_restored_session_keeps_its_history(self):
+        session = _make_session()
+        session.messages = [
+            {"role": "system", "content": "current prompt"},
+            {"role": "user", "content": "earlier request"},
+            {"role": "assistant", "content": "earlier answer"},
+        ]
+        queue = MessageQueue()
+        queue.put("carry on")
+
+        await _drive(queue, session, AsyncMock())
+
+        assert [m["content"] for m in session.messages] == [
+            "current prompt",
+            "earlier request",
+            "earlier answer",
+            "carry on",
+        ]
+
+    @pytest.mark.asyncio
+    async def test_the_queue_becomes_the_sessions_inbox(self):
+        """That is how a message typed mid-run reaches the agent loop between its turns."""
+        session = _make_session()
+        queue = MessageQueue()
+        await _drive(queue, session, AsyncMock())
+        assert session.inbox is queue
+
+    @pytest.mark.asyncio
+    async def test_requests_are_kept_verbatim_for_compaction(self):
+        session = _make_session()
+        queue = MessageQueue()
+        queue.put("add a /health endpoint")
+
+        await _drive(queue, session, AsyncMock())
+        assert session.user_requests == ["add a /health endpoint"]
+
+    @pytest.mark.asyncio
+    async def test_history_is_checked_for_compaction_before_each_run(self):
+        session = _make_session()
+        queue = MessageQueue()
+        queue.put("go")
+
+        with patch("supervis.orchestrator.summarize_if_needed", new_callable=AsyncMock) as compact:
+            await _drive(queue, session, AsyncMock())
+        compact.assert_awaited_once_with(session)
+
+    @pytest.mark.asyncio
+    async def test_a_crashed_run_is_still_saved(self):
+        from supervis import store
+
+        session = _make_session()
+        session.persist = True
+        queue = MessageQueue()
+        queue.put("do it")
+
+        await _drive(queue, session, AsyncMock(side_effect=RuntimeError("boom")))
+
+        saved = store.load(session.session_id)
+        assert saved is not None
+        assert saved["messages"][-1]["content"] == "do it"
 
 
 class TestFailureHandling:
@@ -130,7 +225,7 @@ class TestFailureHandling:
         finally:
             unsubscribe(received.append)
 
-        errors = [e for e in received if e.type is EventType.DEEPSEEK_ERROR]
+        errors = [e for e in received if e.type is EventType.SUPERVISOR_ERROR]
         assert errors, "a crash must surface to the user, not vanish"
         assert "crashed" in errors[0].data["error"].lower()
         assert "boom" in caplog.text

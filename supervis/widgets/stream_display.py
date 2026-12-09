@@ -1,4 +1,4 @@
-"""Streaming display widget for DeepSeek output.
+"""Streaming display widget for the supervisor's output.
 
 A Static widget that updates in place during streaming.
 Content is transferred to RichLog when streaming completes.
@@ -9,7 +9,7 @@ from textual.widgets import Static
 
 
 class StreamDisplay(Static):
-    """Shows streaming DeepSeek content. Updates in place via Static.update()."""
+    """Shows the supervisor's reply as it streams. Updates in place via Static.update()."""
 
     DEFAULT_CSS = """
     StreamDisplay {

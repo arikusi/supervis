@@ -6,6 +6,10 @@ pending messages, which asyncio.Queue cannot do.
 
 import asyncio
 
+# Queued by /reset. It travels through the same queue as user messages so that
+# a reset is ordered against them, not raced.
+RESET_SENTINEL = "__RESET__"
+
 
 class MessageQueue:
     """Async message queue backed by a list + Event.
@@ -42,6 +46,18 @@ class MessageQueue:
     @property
     def qsize(self) -> int:
         return len(self._items)
+
+    def drain(self) -> tuple[list[str], bool]:
+        """Take every message waiting, up to a pending reset.
+
+        Returns (messages, reset_pending). The reset sentinel is left in the
+        queue for the orchestrator, which owns what a reset means; this only
+        reports that one is waiting so a running agent can get out of its way.
+        """
+        taken: list[str] = []
+        while self._items and self._items[0] != RESET_SENTINEL:
+            taken.append(self._items.pop(0))
+        return taken, bool(self._items)
 
     def pending(self) -> list[str]:
         return list(self._items)

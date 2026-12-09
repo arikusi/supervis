@@ -13,13 +13,20 @@ from supervis.config import (
 class TestConfig:
     def test_defaults(self):
         c = Config()
-        assert c.model == "deepseek-v4-flash"
+        assert c.model == "deepseek-flash"
         assert c.pro_model == "deepseek-v4-pro"
         assert c.auto_escalate is True
         assert c.thinking is True
         assert c.max_cost is None
         assert c.shell_timeout == 15
         assert c.claude_timeout == 1800
+        assert c.claude_idle_timeout == 600
+        assert c.permission_mode == "auto"
+        assert c.verify == []
+        assert c.worker_report is True
+        assert c.persist is True
+        assert c.audit is True
+        assert c.compact_tokens == 100_000
 
 
 class TestApplyToml:
@@ -175,13 +182,21 @@ class TestLegacyMigration:
 
     def test_deepseek_chat_remaps_to_flash(self, tmp_path, monkeypatch):
         config = self._load_with_global_model("deepseek-chat", tmp_path, monkeypatch)
-        assert config.model == "deepseek-v4-flash"
+        assert config.model == "deepseek-flash"
         assert config.thinking is False
 
     def test_deepseek_reasoner_remaps_to_flash_thinking(self, tmp_path, monkeypatch):
         config = self._load_with_global_model("deepseek-reasoner", tmp_path, monkeypatch)
-        assert config.model == "deepseek-v4-flash"
+        assert config.model == "deepseek-flash"
         assert config.thinking is True
+
+    def test_the_superseded_v4_flash_name_moves_to_the_current_one(self, tmp_path, monkeypatch, capsys):
+        config = self._load_with_global_model("deepseek-v4-flash", tmp_path, monkeypatch)
+        assert config.model == "deepseek-flash"
+        assert config.thinking is True, "the thinking setting is the user's and is left alone"
+        # A renamed default must not silently collapse the pro tier.
+        assert config.pro_model == "deepseek-v4-pro"
+        assert "retired" in capsys.readouterr().err
 
     def test_v4_model_not_remapped(self, tmp_path, monkeypatch):
         config = self._load_with_global_model("deepseek-v4-pro", tmp_path, monkeypatch)
@@ -213,3 +228,143 @@ class TestLoadProjectInstructions:
         d.mkdir()
         (d / "SUPERVIS.md").write_text("  hello  \n\n")
         assert load_project_instructions(str(tmp_path)) == "hello"
+
+    def test_falls_back_to_agents_md(self, tmp_path):
+        """A project that already wrote its conventions down for other agents is not asked to repeat them."""
+        (tmp_path / "AGENTS.md").write_text("Run `make test` before finishing.\n")
+        assert load_project_instructions(str(tmp_path)) == "Run `make test` before finishing."
+
+    def test_supervis_md_wins_over_agents_md(self, tmp_path):
+        (tmp_path / "AGENTS.md").write_text("generic")
+        (tmp_path / ".supervis").mkdir()
+        (tmp_path / ".supervis" / "SUPERVIS.md").write_text("specific")
+        assert load_project_instructions(str(tmp_path)) == "specific"
+
+    def test_an_empty_supervis_md_falls_through(self, tmp_path):
+        (tmp_path / "AGENTS.md").write_text("generic")
+        (tmp_path / ".supervis").mkdir()
+        (tmp_path / ".supervis" / "SUPERVIS.md").write_text("  \n")
+        assert load_project_instructions(str(tmp_path)) == "generic"
+
+    def test_a_very_long_file_is_capped(self, tmp_path):
+        """The guide rides along on every request; an accidental megabyte would be paid for each turn."""
+        (tmp_path / "AGENTS.md").write_text("x" * 100_000)
+        text = load_project_instructions(str(tmp_path))
+        assert len(text) < 25_000
+        assert "the rest was left out" in text
+
+
+class TestWorkerAndVerifySettings:
+    def test_worker_section(self):
+        c = Config()
+        _apply_toml(c, {"worker": {"model": "opus", "effort": "high", "report": False, "permission_mode": "plan"}})
+        assert c.worker_model == "opus"
+        assert c.worker_effort == "high"
+        assert c.worker_report is False
+        assert c.permission_mode == "plan"
+
+    def test_verify_takes_a_list_or_a_single_command(self):
+        c = Config()
+        _apply_toml(c, {"verify": ["ruff check .", " pytest -q ", ""]})
+        assert c.verify == ["ruff check .", "pytest -q"]
+
+        _apply_toml(c, {"verify": "make test"})
+        assert c.verify == ["make test"]
+
+    def test_top_level_settings(self):
+        c = Config()
+        _apply_toml(
+            c,
+            {
+                "permission_mode": "acceptEdits",
+                "persist": False,
+                "audit": False,
+                "reasoning_effort": "low",
+                "compact_tokens": 50_000,
+                "verify_timeout": 120,
+                "claude_idle_timeout": 300,
+            },
+        )
+        assert c.permission_mode == "acceptEdits"
+        assert c.persist is False
+        assert c.audit is False
+        assert c.reasoning_effort == "low"
+        assert c.compact_tokens == 50_000
+        assert c.verify_timeout == 120
+        assert c.claude_idle_timeout == 300
+
+    def test_a_bad_value_costs_that_setting_only(self, capsys):
+        c = Config()
+        _apply_toml(
+            c,
+            {
+                "permission_mode": "yolo",
+                "max_turns": "many",
+                "thinking": "perhaps",
+                "verify": 42,
+                "worker": {"effort": "ludicrous"},
+                "shell_timeout": 30,
+            },
+        )
+        assert c.permission_mode == "auto"
+        assert c.max_turns == 50
+        assert c.thinking is True
+        assert c.verify == []
+        assert c.worker_effort == ""
+        assert c.shell_timeout == 30, "the settings that were fine still apply"
+        err = capsys.readouterr().err
+        for key in ("permission_mode", "max_turns", "thinking", "verify", "worker.effort"):
+            assert f"ignoring {key}" in err, key
+
+    def test_a_non_table_worker_section_is_ignored(self):
+        c = Config()
+        _apply_toml(c, {"worker": "opus"})
+        assert c.worker_model == ""
+
+
+class TestEnvSettings:
+    def test_run_settings_from_the_environment(self, monkeypatch):
+        c = Config()
+        monkeypatch.setenv("SUPERVIS_PERMISSION_MODE", "acceptEdits")
+        monkeypatch.setenv("SUPERVIS_WORKER_MODEL", "sonnet")
+        monkeypatch.setenv("SUPERVIS_WORKER_EFFORT", "low")
+        monkeypatch.setenv("SUPERVIS_MAX_COST", "1.5")
+        monkeypatch.setenv("SUPERVIS_MAX_TURNS", "12")
+        monkeypatch.setenv("SUPERVIS_AUTO_ESCALATE", "off")
+        _apply_env(c)
+
+        assert c.permission_mode == "acceptEdits"
+        assert c.worker_model == "sonnet"
+        assert c.worker_effort == "low"
+        assert c.max_cost == 1.5
+        assert c.max_turns == 12
+        assert c.auto_escalate is False
+
+    def test_the_update_check_can_be_switched_off_either_way(self, monkeypatch):
+        c = Config()
+        assert c.update_check is True
+        _apply_toml(c, {"update_check": False})
+        assert c.update_check is False
+
+        c = Config()
+        monkeypatch.setenv("SUPERVIS_UPDATE_CHECK", "0")
+        _apply_env(c)
+        assert c.update_check is False
+
+    def test_verify_is_one_command_per_line(self, monkeypatch):
+        c = Config(verify=["from the file"])
+        monkeypatch.setenv("SUPERVIS_VERIFY", "ruff check .\n\n  pytest -q  \n")
+        _apply_env(c)
+        assert c.verify == ["ruff check .", "pytest -q"]
+
+    def test_a_bad_environment_value_is_reported_and_skipped(self, monkeypatch, capsys):
+        c = Config()
+        monkeypatch.setenv("SUPERVIS_MAX_TURNS", "lots")
+        monkeypatch.setenv("SUPERVIS_PERMISSION_MODE", "yolo")
+        _apply_env(c)
+
+        assert c.max_turns == 50
+        assert c.permission_mode == "auto"
+        err = capsys.readouterr().err
+        assert "ignoring SUPERVIS_MAX_TURNS" in err
+        assert "ignoring SUPERVIS_PERMISSION_MODE" in err

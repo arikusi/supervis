@@ -4,11 +4,14 @@ Commands take (app, args) and talk to the app through query_one() and a handful
 of attributes, so a small stand-in stands in for the whole TUI.
 """
 
+import asyncio
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from supervis import store
+from supervis.claude import WorkerResult
 from supervis.commands import dispatch, get_help, register
 from supervis.queue import MessageQueue
 from supervis.session import Session
@@ -35,6 +38,7 @@ class FakeStatus:
     def __init__(self) -> None:
         self.model_text = ""
         self.cost_text = ""
+        self.mode_text = ""
 
 
 class FakeApp:
@@ -46,8 +50,19 @@ class FakeApp:
         self.session = session or Session(client=client)
         self._project_dir = "/tmp/project"
         self._user_queue = MessageQueue()
+        self._agent_running = False
+        self.workers: list = []
         self.reset_called = False
         self.help_called = False
+
+    def run_worker(self, coro, **kwargs) -> None:
+        """Stands in for Textual's worker pool: the test runs what was scheduled."""
+        self.workers.append(coro)
+
+    def run_scheduled(self) -> None:
+        for coro in self.workers:
+            asyncio.run(coro)
+        self.workers.clear()
 
     def query_one(self, selector, _type=None):
         return self.log if selector == "#output" else self.status
@@ -92,7 +107,21 @@ class TestDispatch:
 
     def test_help_registry_has_descriptions(self):
         entries = dict(get_help())
-        for name in ("reset", "model", "status", "budget", "export", "queue", "cancel"):
+        for name in (
+            "reset",
+            "model",
+            "status",
+            "budget",
+            "export",
+            "queue",
+            "cancel",
+            "plan",
+            "verify",
+            "compact",
+            "sessions",
+            "permissions",
+            "worker",
+        ):
             assert entries.get(name), f"/{name} is missing a help description"
 
 
@@ -100,7 +129,7 @@ class TestModelCommand:
     def test_bare_model_reports_the_active_tier(self):
         app = FakeApp()
         dispatch("/model", app)
-        assert "deepseek-v4-flash" in app.log.text
+        assert "deepseek-flash" in app.log.text
         assert "auto-tiering" in app.log.text
 
     def test_pinning_sets_the_model_and_disables_tiering(self):
@@ -113,7 +142,7 @@ class TestModelCommand:
     def test_fast_profile_turns_thinking_off(self):
         app = FakeApp()
         dispatch("/model flash-fast", app)
-        assert app.session.model == "deepseek-v4-flash"
+        assert app.session.model == "deepseek-flash"
         assert app.session.thinking is False
 
     def test_auto_returns_to_tiering(self):
@@ -129,10 +158,18 @@ class TestModelCommand:
         assert app.session.pinned is False
         assert "Unknown model" in app.log.text
 
-    def test_legacy_alias_maps_to_a_v4_profile(self):
+    def test_retired_aliases_are_gone(self):
+        """`reasoner` and `chat` named models DeepSeek retired; pinning them would point at nothing."""
         app = FakeApp()
         dispatch("/model reasoner", app)
-        assert app.session.model == "deepseek-v4-pro"
+        assert app.session.pinned is False
+        assert "Unknown model" in app.log.text
+
+    def test_pinning_does_not_restart_the_worker_conversation(self):
+        app = FakeApp()
+        app.session.claude_session_id = "abc"
+        dispatch("/model pro", app)
+        assert app.session.claude_session_id == "abc"
 
 
 class TestAutoCommand:
@@ -164,6 +201,24 @@ class TestStatusAndConfig:
         assert "Model:" in text
         assert "Cost:" in text
         assert "/tmp/project" in text
+        assert "Permission mode: auto" in text
+        assert "Verify: (none configured)" in text
+        assert "Claude Code: no runs yet" in text
+        assert f"Session: {app.session.session_id} (not saved)" in text
+        assert "compacts at 100k" in text
+
+    def test_status_shows_the_worker_plan_and_verify_once_there_is_something_to_show(self):
+        app = FakeApp()
+        app.session.verify_commands = ["make test", "make lint"]
+        app.session.persist = True
+        app.session.set_plan([{"title": "a", "status": "done"}, {"title": "b", "status": "pending"}])
+        app.session.worker.record(WorkerResult(cost_usd=1.5, tool_calls=12, duration_s=120.0))
+        dispatch("/status", app)
+        text = app.log.text
+        assert "Verify: make test · make lint" in text
+        assert "Plan: 1/2 steps finished" in text
+        assert "Claude Code: 1 runs · 12 tool calls · 2.0 min · ≈$1.50 at list price" in text
+        assert "(not saved)" not in text
 
     def test_status_shows_escalation(self):
         app = FakeApp()
@@ -181,8 +236,9 @@ class TestStatusAndConfig:
     def test_config_lists_the_limits(self):
         app = FakeApp()
         dispatch("/config", app)
-        assert "max_turns" in app.log.text
-        assert "claude_timeout" in app.log.text
+        text = app.log.text
+        for key in ("max_turns", "claude_timeout", "claude_idle_timeout", "permission_mode", "verify", "worker.model"):
+            assert key in text, key
 
 
 class TestBudget:
@@ -194,11 +250,11 @@ class TestBudget:
     def test_with_a_limit_it_reports_the_remainder(self):
         app = FakeApp()
         app.session.max_cost = 1.0
-        app.session.cost.record(1_000_000, 0, model="deepseek-v4-flash")  # $0.14
+        app.session.cost.record(1_000_000, 0, model="deepseek-flash")  # $0.15
         dispatch("/budget", app)
         text = app.log.text
-        assert "$0.1400 / $1.00" in text
-        assert "Remaining: $0.8600" in text
+        assert "$0.1500 / $1.00" in text
+        assert "Remaining: $0.8500" in text
 
 
 class TestQueueCommands:
@@ -310,20 +366,197 @@ class TestUndo:
     def test_stashes_when_there_are_changes(self):
         app = FakeApp()
         results = [
-            SimpleNamespace(stdout=" file.py | 2 +-\n", stderr=""),
-            SimpleNamespace(stdout="Saved working directory\n", stderr=""),
+            SimpleNamespace(stdout=" file.py | 2 +-\n", stderr="", returncode=0),
+            SimpleNamespace(stdout="Saved working directory\n", stderr="", returncode=0),
         ]
         with patch("subprocess.run", side_effect=results) as run:
             dispatch("/undo", app)
-        assert "git stash" in run.call_args_list[1][0][0]
+        assert run.call_args_list[1][0][0][:3] == ["git", "stash", "push"]
         assert "Saved working directory" in app.log.text
+        assert "git stash pop" in app.log.text
 
-    def test_reverts_when_the_tree_is_clean(self):
+    def test_a_clean_tree_is_left_alone(self):
+        """It used to revert the last commit here, whoever had made it."""
         app = FakeApp()
-        results = [
-            SimpleNamespace(stdout="", stderr=""),
-            SimpleNamespace(stdout="Revert done\n", stderr=""),
-        ]
-        with patch("subprocess.run", side_effect=results) as run:
+        with patch("subprocess.run", return_value=SimpleNamespace(stdout="", stderr="", returncode=0)) as run:
             dispatch("/undo", app)
-        assert "git revert" in run.call_args_list[1][0][0]
+        assert run.call_count == 1
+        assert "Nothing uncommitted" in app.log.text
+
+    def test_a_failure_is_reported(self):
+        app = FakeApp()
+        with patch("subprocess.run", side_effect=OSError("git not found")):
+            dispatch("/undo", app)
+        assert "Undo failed" in app.log.text
+
+
+class TestPlanCommand:
+    def test_without_a_plan(self):
+        app = FakeApp()
+        dispatch("/plan", app)
+        assert "No plan yet" in app.log.text
+
+    def test_shows_the_steps_and_progress(self):
+        app = FakeApp()
+        app.session.set_plan([{"title": "explore", "status": "done"}, {"title": "build", "status": "in_progress"}])
+        dispatch("/plan", app)
+        text = app.log.text
+        assert "Plan (1/2 finished)" in text
+        assert "[x] explore" in text
+        assert "[>] build" in text
+
+
+class TestVerifyCommand:
+    def test_without_commands_it_explains_how_to_add_them(self):
+        app = FakeApp()
+        dispatch("/verify", app)
+        assert "No verify commands configured" in app.log.text
+        assert app.workers == []
+
+    def test_it_stays_out_of_the_way_of_a_run_in_progress(self):
+        app = FakeApp()
+        app.session.verify_commands = ["true"]
+        app._agent_running = True
+        dispatch("/verify", app)
+        assert "run is in progress" in app.log.text
+        assert app.workers == []
+
+    def test_runs_the_commands(self, tmp_path):
+        app = FakeApp()
+        app.session.verify_commands = ["true"]
+        app.session.project_dir = str(tmp_path)
+        app.session.dirty = True
+        app.session.interrupt_event.set()  # left over from an earlier Ctrl+Z
+
+        dispatch("/verify", app)
+        app.run_scheduled()
+
+        assert app.session.dirty is False
+
+
+class TestCompactCommand:
+    def test_it_waits_for_a_run_in_progress(self):
+        app = FakeApp()
+        app._agent_running = True
+        dispatch("/compact", app)
+        assert "run is in progress" in app.log.text
+        assert app.workers == []
+
+    def test_says_so_when_there_is_nothing_to_compact(self):
+        app = FakeApp()
+        app.session.messages = [{"role": "system", "content": "sys"}, {"role": "user", "content": "hi"}]
+        dispatch("/compact", app)
+        app.run_scheduled()
+        assert "Nothing to compact yet" in app.log.text
+
+    def test_forces_a_compaction(self):
+        app = FakeApp()
+        with patch("supervis.memory.summarize_if_needed", new_callable=AsyncMock, return_value=True) as compact:
+            dispatch("/compact", app)
+            app.run_scheduled()
+        assert compact.await_args.kwargs == {"force": True}
+        assert "Nothing to compact" not in app.log.text
+
+
+class TestSessionsCommand:
+    def test_no_saved_sessions(self):
+        app = FakeApp()
+        dispatch("/sessions", app)
+        assert "No saved sessions for this project" in app.log.text
+
+    def test_lists_this_projects_sessions_and_marks_the_current_one(self):
+        app = FakeApp()
+        app.session.project_dir = app._project_dir
+        app.session.add_user_message("add a health endpoint")
+        store.save(app.session)
+
+        other = Session(client=MagicMock(), project_dir=app._project_dir)
+        other.add_user_message("fix the flaky test")
+        store.save(other)
+
+        elsewhere = Session(client=MagicMock(), project_dir="/somewhere/else")
+        elsewhere.add_user_message("unrelated work")
+        store.save(elsewhere)
+
+        dispatch("/sessions", app)
+        text = app.log.text
+        assert "add a health endpoint" in text
+        assert "fix the flaky test" in text
+        assert "unrelated work" not in text
+        current = next(line for line in app.log.lines if app.session.session_id in line)
+        assert "this one" in current
+        assert "supervis --resume" in text
+
+
+class TestPermissionsCommand:
+    def test_bare_command_shows_the_mode(self):
+        app = FakeApp()
+        dispatch("/permissions", app)
+        assert "Permission mode: auto" in app.log.text
+
+    def test_sets_the_mode_for_the_next_step(self):
+        app = FakeApp()
+        dispatch("/permissions acceptEdits", app)
+        assert app.session.permission_mode == "acceptEdits"
+        assert app.status.mode_text == "acceptEdits"
+
+    def test_an_unknown_mode_changes_nothing(self):
+        app = FakeApp()
+        dispatch("/permissions yolo", app)
+        assert app.session.permission_mode == "auto"
+        assert "Unknown mode" in app.log.text
+
+    def test_bypass_comes_with_a_plain_warning(self):
+        app = FakeApp()
+        dispatch("/permissions bypassPermissions", app)
+        assert app.session.permission_mode == "bypassPermissions"
+        assert "no permission checks at all" in app.log.text
+
+    def test_auto_is_refused_on_a_claude_code_too_old_for_it(self):
+        app = FakeApp()
+        app.session.permission_mode = "acceptEdits"
+        app.session.claude_version = (2, 1, 200)
+        dispatch("/permissions auto", app)
+        assert app.session.permission_mode == "acceptEdits"
+        assert "too old for auto mode" in app.log.text
+
+
+class TestWorkerCommand:
+    def test_bare_command_shows_the_worker(self):
+        app = FakeApp()
+        dispatch("/worker", app)
+        text = app.log.text
+        assert "Worker model: (Claude Code default)" in text
+        assert "Worker session: (none yet)" in text
+
+    def test_set_and_clear_the_model(self):
+        app = FakeApp()
+        dispatch("/worker model opus", app)
+        assert app.session.worker_model == "opus"
+        dispatch("/worker model default", app)
+        assert app.session.worker_model == ""
+
+    def test_set_and_clear_the_effort(self):
+        app = FakeApp()
+        dispatch("/worker effort high", app)
+        assert app.session.worker_effort == "high"
+        dispatch("/worker effort default", app)
+        assert app.session.worker_effort == ""
+
+    def test_an_unknown_effort_is_rejected(self):
+        app = FakeApp()
+        dispatch("/worker effort ludicrous", app)
+        assert app.session.worker_effort == ""
+        assert "Unknown effort" in app.log.text
+
+    def test_new_starts_a_fresh_claude_code_conversation(self):
+        app = FakeApp()
+        app.session.claude_session_id = "abc"
+        dispatch("/worker new", app)
+        assert app.session.claude_session_id is None
+
+    def test_anything_else_prints_usage(self):
+        app = FakeApp()
+        dispatch("/worker model", app)
+        dispatch("/worker dance", app)
+        assert app.log.text.count("Usage: /worker") == 2

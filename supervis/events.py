@@ -1,6 +1,6 @@
 """Event bus for decoupling business logic from UI.
 
-Business logic modules (deepseek, claude, tools) call emit() with typed events.
+Business logic modules (agent, claude, tools) call emit() with typed events.
 The UI layer subscribes and renders. No business logic file imports UI modules.
 """
 
@@ -13,14 +13,14 @@ logger = logging.getLogger(__name__)
 
 
 class EventType(Enum):
-    # DeepSeek turns
-    DEEPSEEK_START = auto()
-    DEEPSEEK_THINKING = auto()
-    DEEPSEEK_TOKEN = auto()
-    DEEPSEEK_REASONING = auto()
-    DEEPSEEK_DONE = auto()
-    DEEPSEEK_ERROR = auto()
-    DEEPSEEK_RETRY = auto()
+    # Supervisor model turns
+    SUPERVISOR_START = auto()
+    SUPERVISOR_THINKING = auto()
+    SUPERVISOR_TOKEN = auto()
+    SUPERVISOR_REASONING = auto()
+    SUPERVISOR_DONE = auto()
+    SUPERVISOR_ERROR = auto()
+    SUPERVISOR_RETRY = auto()
 
     # Claude Code subprocess
     CLAUDE_START = auto()
@@ -28,6 +28,13 @@ class EventType(Enum):
     CLAUDE_TOOL = auto()
     CLAUDE_DONE = auto()
     CLAUDE_ERROR = auto()
+    CLAUDE_QUIET = auto()  # the worker has been silent for a while but is still within its budget
+
+    # Goal state
+    PLAN_UPDATE = auto()
+    VERIFY_START = auto()
+    VERIFY_RESULT = auto()
+    RUN_OUTCOME = auto()  # one user request has ended: done, blocked, stuck, ...
 
     # Non-claude tool execution
     TOOL_EXEC = auto()

@@ -9,6 +9,9 @@ from . import __version__
 
 _PYPI_URL = "https://pypi.org/pypi/supervis/json"
 
+# supervis is installed as a tool, and these are the two ways people do that.
+UPGRADE_HINT = "uv tool upgrade supervis  (or: pipx upgrade supervis)"
+
 
 def _is_newer(latest: str, current: str) -> bool:
     """True only when `latest` is a strictly higher version than `current`.
@@ -47,8 +50,7 @@ async def check_for_update() -> str | None:
     Silent on any failure.
     """
     try:
-        loop = asyncio.get_event_loop()
-        latest = await loop.run_in_executor(None, _fetch_latest)
+        latest = await asyncio.to_thread(_fetch_latest)
         if latest and _is_newer(latest, __version__):
             return latest
     except Exception:
