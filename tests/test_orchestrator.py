@@ -1,4 +1,4 @@
-"""Tests for supervisor.orchestrator — the message loop that drives the agent."""
+"""Tests for supervis.orchestrator — the message loop that drives the agent."""
 
 import asyncio
 import contextlib
@@ -7,10 +7,10 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from supervisor.events import Event, EventType, subscribe, unsubscribe
-from supervisor.orchestrator import orchestrate
-from supervisor.queue import MessageQueue
-from supervisor.session import Session
+from supervis.events import Event, EventType, subscribe, unsubscribe
+from supervis.orchestrator import orchestrate
+from supervis.queue import MessageQueue
+from supervis.session import Session
 
 SYSTEM = "you are supervis"
 
@@ -25,7 +25,7 @@ async def _drive(queue: MessageQueue, session: Session, run_agent_loop, running:
     orchestrate() loops forever by design, so the test drives it just far enough
     to consume what it was given and then stops it.
     """
-    with patch("supervisor.orchestrator.run_agent_loop", run_agent_loop):
+    with patch("supervis.orchestrator.run_agent_loop", run_agent_loop):
         task = asyncio.create_task(
             orchestrate(
                 message_queue=queue,
@@ -125,7 +125,7 @@ class TestFailureHandling:
         received: list[Event] = []
         subscribe(received.append)
         try:
-            with caplog.at_level(logging.ERROR, logger="supervisor.orchestrator"):
+            with caplog.at_level(logging.ERROR, logger="supervis.orchestrator"):
                 await _drive(queue, session, AsyncMock(side_effect=RuntimeError("boom")))
         finally:
             unsubscribe(received.append)

@@ -1,4 +1,4 @@
-"""Tests for supervisor.deepseek module — retry logic and agent loop."""
+"""Tests for supervis.deepseek module — retry logic and agent loop."""
 
 import asyncio
 from types import SimpleNamespace
@@ -8,9 +8,9 @@ import httpx
 import pytest
 from openai import APIConnectionError, APITimeoutError
 
-from supervisor.deepseek import _api_call, _retry_plan, run_agent_loop, stream_turn
-from supervisor.events import Event, EventType, subscribe, unsubscribe
-from supervisor.session import STUCK_CAP, Session
+from supervis.deepseek import _api_call, _retry_plan, run_agent_loop, stream_turn
+from supervis.events import Event, EventType, subscribe, unsubscribe
+from supervis.session import STUCK_CAP, Session
 
 
 class FakeAPIError(Exception):
@@ -41,7 +41,7 @@ class TestRetryLogic:
             return "content", [], ""
 
         session = _make_session([{"role": "system", "content": "sys"}])
-        with patch("supervisor.deepseek._api_call", side_effect=mock_api_call):
+        with patch("supervis.deepseek._api_call", side_effect=mock_api_call):
             with patch("asyncio.sleep", new_callable=AsyncMock):
                 content, tools, reasoning = await stream_turn(session)
 
@@ -60,7 +60,7 @@ class TestRetryLogic:
             return "ok", [], ""
 
         session = _make_session([{"role": "system", "content": "sys"}])
-        with patch("supervisor.deepseek._api_call", side_effect=mock_api_call):
+        with patch("supervis.deepseek._api_call", side_effect=mock_api_call):
             with patch("asyncio.sleep", new_callable=AsyncMock):
                 content, _, _ = await stream_turn(session)
 
@@ -73,7 +73,7 @@ class TestRetryLogic:
             raise FakeAPIError(400)
 
         session = _make_session([{"role": "system", "content": "sys"}])
-        with patch("supervisor.deepseek._api_call", side_effect=mock_api_call), pytest.raises(FakeAPIError):
+        with patch("supervis.deepseek._api_call", side_effect=mock_api_call), pytest.raises(FakeAPIError):
             await stream_turn(session)
 
     @pytest.mark.asyncio
@@ -82,7 +82,7 @@ class TestRetryLogic:
             raise FakeAPIError(429)
 
         session = _make_session([{"role": "system", "content": "sys"}])
-        with patch("supervisor.deepseek._api_call", side_effect=mock_api_call):
+        with patch("supervis.deepseek._api_call", side_effect=mock_api_call):
             with patch("asyncio.sleep", new_callable=AsyncMock):
                 with pytest.raises(FakeAPIError):
                     await stream_turn(session)
@@ -100,7 +100,7 @@ class TestRetryLogic:
             return "recovered", [], ""
 
         session = _make_session([{"role": "system", "content": "sys"}])
-        with patch("supervisor.deepseek._api_call", side_effect=mock_api_call):
+        with patch("supervis.deepseek._api_call", side_effect=mock_api_call):
             with patch("asyncio.sleep", new_callable=AsyncMock):
                 content, _, _ = await stream_turn(session)
 
@@ -120,7 +120,7 @@ class TestRetryLogic:
             return "recovered", [], ""
 
         session = _make_session([{"role": "system", "content": "sys"}])
-        with patch("supervisor.deepseek._api_call", side_effect=mock_api_call):
+        with patch("supervis.deepseek._api_call", side_effect=mock_api_call):
             with patch("asyncio.sleep", new_callable=AsyncMock):
                 content, _, _ = await stream_turn(session)
 
@@ -249,7 +249,7 @@ class TestStreamInterrupt:
 class TestAgentLoop:
     @pytest.mark.asyncio
     async def test_stops_when_no_tool_calls(self):
-        with patch("supervisor.deepseek.stream_turn", new_callable=AsyncMock) as mock_st:
+        with patch("supervis.deepseek.stream_turn", new_callable=AsyncMock) as mock_st:
             mock_st.return_value = ("Done!", [], "")
             session = _make_session([{"role": "system", "content": "sys"}])
             await run_agent_loop(session)
@@ -269,8 +269,8 @@ class TestAgentLoop:
                 return "", [{"id": "tc1", "name": "read_file", "arguments": '{"path": "x.py"}'}], ""
             return "Finished", [], ""
 
-        with patch("supervisor.deepseek.stream_turn", side_effect=mock_stream_turn):
-            with patch("supervisor.deepseek.execute_tool", new_callable=AsyncMock, return_value="file content"):
+        with patch("supervis.deepseek.stream_turn", side_effect=mock_stream_turn):
+            with patch("supervis.deepseek.execute_tool", new_callable=AsyncMock, return_value="file content"):
                 session = _make_session([{"role": "system", "content": "sys"}])
                 await run_agent_loop(session)
 
@@ -279,7 +279,7 @@ class TestAgentLoop:
 
     @pytest.mark.asyncio
     async def test_preserves_reasoning_content(self):
-        with patch("supervisor.deepseek.stream_turn", new_callable=AsyncMock) as mock_st:
+        with patch("supervis.deepseek.stream_turn", new_callable=AsyncMock) as mock_st:
             mock_st.return_value = ("Answer", [], "I thought about this...")
             session = _make_session([{"role": "system", "content": "sys"}])
             await run_agent_loop(session)
@@ -299,7 +299,7 @@ class TestAgentLoop:
         session = _make_session([{"role": "system", "content": "sys"}])
         session.interrupt_event.set()  # pre-set, should stop after first turn
 
-        with patch("supervisor.deepseek.stream_turn", side_effect=mock_stream_turn):
+        with patch("supervis.deepseek.stream_turn", side_effect=mock_stream_turn):
             await run_agent_loop(session)
 
         assert call_count == 1
@@ -307,7 +307,7 @@ class TestAgentLoop:
 
     @pytest.mark.asyncio
     async def test_api_error_breaks_gracefully(self):
-        with patch("supervisor.deepseek.stream_turn", new_callable=AsyncMock) as mock_st:
+        with patch("supervis.deepseek.stream_turn", new_callable=AsyncMock) as mock_st:
             mock_st.side_effect = Exception("Connection failed")
             session = _make_session([{"role": "system", "content": "sys"}])
             original_len = len(session.messages)
@@ -330,8 +330,8 @@ class TestAgentLoop:
         async def mock_execute_tool(name, args, session):
             raise RuntimeError("subprocess exploded")
 
-        with patch("supervisor.deepseek.stream_turn", side_effect=mock_stream_turn):
-            with patch("supervisor.deepseek.execute_tool", side_effect=mock_execute_tool):
+        with patch("supervis.deepseek.stream_turn", side_effect=mock_stream_turn):
+            with patch("supervis.deepseek.execute_tool", side_effect=mock_execute_tool):
                 session = _make_session([{"role": "system", "content": "sys"}])
                 await run_agent_loop(session)
 
@@ -358,8 +358,8 @@ class TestLoopCaps:
         received: list[Event] = []
         subscribe(received.append)
         try:
-            with patch("supervisor.deepseek.stream_turn", side_effect=always_calls_a_tool):
-                with patch("supervisor.deepseek.execute_tool", new_callable=AsyncMock, return_value="clean"):
+            with patch("supervis.deepseek.stream_turn", side_effect=always_calls_a_tool):
+                with patch("supervis.deepseek.execute_tool", new_callable=AsyncMock, return_value="clean"):
                     await asyncio.wait_for(run_agent_loop(session), timeout=5)
         finally:
             unsubscribe(received.append)
@@ -382,8 +382,8 @@ class TestLoopCaps:
         session = _make_session([{"role": "system", "content": "sys"}])
         session.max_turns = 0
 
-        with patch("supervisor.deepseek.stream_turn", side_effect=stops_on_its_own):
-            with patch("supervisor.deepseek.execute_tool", new_callable=AsyncMock, return_value="clean"):
+        with patch("supervis.deepseek.stream_turn", side_effect=stops_on_its_own):
+            with patch("supervis.deepseek.execute_tool", new_callable=AsyncMock, return_value="clean"):
                 await asyncio.wait_for(run_agent_loop(session), timeout=5)
 
         assert calls == 3
@@ -403,9 +403,9 @@ class TestLoopCaps:
         received: list[Event] = []
         subscribe(received.append)
         try:
-            with patch("supervisor.deepseek.stream_turn", side_effect=always_dispatches_claude):
+            with patch("supervis.deepseek.stream_turn", side_effect=always_dispatches_claude):
                 with patch(
-                    "supervisor.deepseek.execute_tool",
+                    "supervis.deepseek.execute_tool",
                     new_callable=AsyncMock,
                     return_value="Traceback (most recent call last): boom",
                 ):
@@ -432,9 +432,9 @@ class TestLoopCaps:
         session = _make_session([{"role": "system", "content": "sys"}])
         session.max_turns = 0
 
-        with patch("supervisor.deepseek.stream_turn", side_effect=keeps_going):
-            with patch("supervisor.deepseek.execute_tool", new_callable=AsyncMock, return_value="clean"):
-                with patch("supervisor.deepseek.summarize_if_needed", new_callable=AsyncMock) as mock_sum:
+        with patch("supervis.deepseek.stream_turn", side_effect=keeps_going):
+            with patch("supervis.deepseek.execute_tool", new_callable=AsyncMock, return_value="clean"):
+                with patch("supervis.deepseek.summarize_if_needed", new_callable=AsyncMock) as mock_sum:
                     await asyncio.wait_for(run_agent_loop(session), timeout=5)
 
         assert mock_sum.await_count > 0, "the loop must compact its own history, not only on new input"

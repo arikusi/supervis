@@ -23,7 +23,7 @@ def setup_logging(debug: bool = False) -> None:
     """
     _LOG_DIR.mkdir(parents=True, exist_ok=True)
 
-    root = logging.getLogger("supervisor")
+    root = logging.getLogger("supervis")
     root.setLevel(logging.DEBUG)
 
     # File handler (always active)

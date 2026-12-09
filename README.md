@@ -272,7 +272,7 @@ Event-driven, async. Business logic emits typed events through an EventBus. The 
 <summary>Modules</summary>
 
 ```
-supervisor/
+supervis/
   app.py           — Textual App, layout, key bindings, event bridge
   orchestrator.py  — async message loop, drives the agent
   deepseek.py      — DeepSeek API client, streaming, agent loop

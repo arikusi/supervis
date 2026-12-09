@@ -15,15 +15,15 @@ install:
 	pip install -e ".[dev,test]"
 
 lint:
-	ruff check supervisor/ tests/
-	ruff format --check supervisor/ tests/
+	ruff check supervis/ tests/
+	ruff format --check supervis/ tests/
 
 format:
-	ruff format supervisor/ tests/
-	ruff check --fix supervisor/ tests/
+	ruff format supervis/ tests/
+	ruff check --fix supervis/ tests/
 
 typecheck:
-	mypy supervisor/ --ignore-missing-imports
+	mypy supervis/ --ignore-missing-imports
 
 test:
 	pytest tests/ -q

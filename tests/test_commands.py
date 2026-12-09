@@ -9,9 +9,9 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from supervisor.commands import dispatch, get_help, register
-from supervisor.queue import MessageQueue
-from supervisor.session import Session
+from supervis.commands import dispatch, get_help, register
+from supervis.queue import MessageQueue
+from supervis.session import Session
 
 
 class FakeLog:
@@ -295,13 +295,13 @@ class TestExport:
 class TestUpdate:
     def test_reports_an_available_update(self):
         app = FakeApp()
-        with patch("supervisor.version_check.check_for_update_sync", return_value=("1.0.0", "9.9.9")):
+        with patch("supervis.version_check.check_for_update_sync", return_value=("1.0.0", "9.9.9")):
             dispatch("/update", app)
         assert "9.9.9" in app.log.text
 
     def test_reports_being_current(self):
         app = FakeApp()
-        with patch("supervisor.version_check.check_for_update_sync", return_value=("1.0.0", None)):
+        with patch("supervis.version_check.check_for_update_sync", return_value=("1.0.0", None)):
             dispatch("/update", app)
         assert "up to date" in app.log.text
 

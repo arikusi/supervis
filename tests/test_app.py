@@ -9,10 +9,10 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from supervisor.app import SupervisApp
-from supervisor.config import Config
-from supervisor.events import EventType, emit
-from supervisor.widgets import OutputLog, StatusBar, StreamDisplay
+from supervis.app import SupervisApp
+from supervis.config import Config
+from supervis.events import EventType, emit
+from supervis.widgets import OutputLog, StatusBar, StreamDisplay
 
 
 def _config() -> Config:

@@ -205,7 +205,7 @@ User input → Textual InputBar → MessageQueue → Orchestrator
 ### Module structure
 
 ```
-supervisor/
+supervis/
   app.py           — Textual App subclass, layout, key bindings, event bridge
   orchestrator.py  — Pure async orchestrator, reads from queue, drives agent loop
   deepseek.py      — DeepSeek API client, streaming with retry, agentic tool loop

@@ -1,4 +1,4 @@
-"""Tests for supervisor.widgets.output_log module.
+"""Tests for supervis.widgets.output_log module.
 
 OutputLog is pure rendering — it holds no streaming state. The buffering it used
 to own now lives on the App, which is the only object that sees both this widget
@@ -13,7 +13,7 @@ from collections.abc import Callable
 import pytest
 from textual.app import App, ComposeResult
 
-from supervisor.widgets.output_log import OutputLog
+from supervis.widgets.output_log import OutputLog
 
 
 class _Host(App):

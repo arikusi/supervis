@@ -1,11 +1,11 @@
-"""Tests for supervisor.tools module."""
+"""Tests for supervis.tools module."""
 
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from supervisor.session import Session
-from supervisor.tools import (
+from supervis.session import Session
+from supervis.tools import (
     TOOLS,
     _get_git_status,
     _list_files,
@@ -157,14 +157,14 @@ class TestExecuteToolDispatch:
     async def test_run_shell_uses_the_session_timeout(self):
         session = Session(client=MagicMock())
         session.shell_timeout = 7
-        with patch("supervisor.tools._run_shell", return_value="ok") as shell:
+        with patch("supervis.tools._run_shell", return_value="ok") as shell:
             await execute_tool("run_shell", {"command": "echo hi"}, session)
         assert shell.call_args.kwargs["timeout"] == 7
 
     @pytest.mark.asyncio
     async def test_run_claude_is_forwarded_with_the_session(self):
         session = Session(client=MagicMock())
-        with patch("supervisor.tools.run_claude", new_callable=AsyncMock, return_value="done") as rc:
+        with patch("supervis.tools.run_claude", new_callable=AsyncMock, return_value="done") as rc:
             result = await execute_tool("run_claude", {"prompt": "build it"}, session)
 
         assert result == "done"
@@ -174,7 +174,7 @@ class TestExecuteToolDispatch:
     @pytest.mark.asyncio
     async def test_continue_session_defaults_to_true(self):
         session = Session(client=MagicMock())
-        with patch("supervisor.tools.run_claude", new_callable=AsyncMock, return_value="") as rc:
+        with patch("supervis.tools.run_claude", new_callable=AsyncMock, return_value="") as rc:
             await execute_tool("run_claude", {"prompt": "x"}, session)
         assert rc.await_args.args[1] is True
 
@@ -209,7 +209,7 @@ class TestToolSchema:
         """A tool the model can call but the dispatcher does not know is a dead end."""
         import inspect
 
-        from supervisor import tools
+        from supervis import tools
 
         source = inspect.getsource(tools.execute_tool)
         for tool in TOOLS:

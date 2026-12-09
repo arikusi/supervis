@@ -1,6 +1,6 @@
-"""Tests for supervisor.config module — TOML config system."""
+"""Tests for supervis.config module — TOML config system."""
 
-from supervisor.config import (
+from supervis.config import (
     Config,
     _apply_env,
     _apply_toml,
@@ -99,8 +99,8 @@ class TestLoadConfig:
         config_dir.mkdir(parents=True)
         (config_dir / "config.toml").write_text('api_key = "sk-global"\nmodel = "deepseek-v4-pro"\n')
 
-        monkeypatch.setattr("supervisor.config._GLOBAL_CONFIG_FILE", config_dir / "config.toml")
-        monkeypatch.setattr("supervisor.config._OLD_CONFIG_FILE", config_dir / "old_config")
+        monkeypatch.setattr("supervis.config._GLOBAL_CONFIG_FILE", config_dir / "config.toml")
+        monkeypatch.setattr("supervis.config._OLD_CONFIG_FILE", config_dir / "old_config")
         monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
         monkeypatch.delenv("SUPERVIS_MODEL", raising=False)
         monkeypatch.delenv("SUPERVIS_THINKING", raising=False)
@@ -119,8 +119,8 @@ class TestLoadConfig:
         (project_dir / ".supervis").mkdir()
         (project_dir / ".supervis" / "config.toml").write_text('model = "deepseek-v4-pro"\nthinking = false\n')
 
-        monkeypatch.setattr("supervisor.config._GLOBAL_CONFIG_FILE", config_dir / "config.toml")
-        monkeypatch.setattr("supervisor.config._OLD_CONFIG_FILE", config_dir / "old_config")
+        monkeypatch.setattr("supervis.config._GLOBAL_CONFIG_FILE", config_dir / "config.toml")
+        monkeypatch.setattr("supervis.config._OLD_CONFIG_FILE", config_dir / "old_config")
         monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
         monkeypatch.delenv("SUPERVIS_MODEL", raising=False)
         monkeypatch.delenv("SUPERVIS_THINKING", raising=False)
@@ -135,8 +135,8 @@ class TestLoadConfig:
         config_dir.mkdir(parents=True)
         (config_dir / "config.toml").write_text('api_key = "sk-global"\n')
 
-        monkeypatch.setattr("supervisor.config._GLOBAL_CONFIG_FILE", config_dir / "config.toml")
-        monkeypatch.setattr("supervisor.config._OLD_CONFIG_FILE", config_dir / "old_config")
+        monkeypatch.setattr("supervis.config._GLOBAL_CONFIG_FILE", config_dir / "config.toml")
+        monkeypatch.setattr("supervis.config._OLD_CONFIG_FILE", config_dir / "old_config")
         monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-env")
 
         config = load_config()
@@ -149,9 +149,9 @@ class TestMigration:
         config_dir.mkdir(parents=True)
         (config_dir / "config").write_text("DEEPSEEK_API_KEY=sk-old\n")
 
-        monkeypatch.setattr("supervisor.config._GLOBAL_CONFIG_DIR", config_dir)
-        monkeypatch.setattr("supervisor.config._GLOBAL_CONFIG_FILE", config_dir / "config.toml")
-        monkeypatch.setattr("supervisor.config._OLD_CONFIG_FILE", config_dir / "config")
+        monkeypatch.setattr("supervis.config._GLOBAL_CONFIG_DIR", config_dir)
+        monkeypatch.setattr("supervis.config._GLOBAL_CONFIG_FILE", config_dir / "config.toml")
+        monkeypatch.setattr("supervis.config._OLD_CONFIG_FILE", config_dir / "config")
         monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
         monkeypatch.delenv("SUPERVIS_MODEL", raising=False)
         monkeypatch.delenv("SUPERVIS_THINKING", raising=False)
@@ -167,8 +167,8 @@ class TestLegacyMigration:
         config_dir = tmp_path / ".config" / "supervis"
         config_dir.mkdir(parents=True)
         (config_dir / "config.toml").write_text(f'api_key = "sk"\nmodel = "{model}"\n')
-        monkeypatch.setattr("supervisor.config._GLOBAL_CONFIG_FILE", config_dir / "config.toml")
-        monkeypatch.setattr("supervisor.config._OLD_CONFIG_FILE", config_dir / "old_config")
+        monkeypatch.setattr("supervis.config._GLOBAL_CONFIG_FILE", config_dir / "config.toml")
+        monkeypatch.setattr("supervis.config._OLD_CONFIG_FILE", config_dir / "old_config")
         for var in ("DEEPSEEK_API_KEY", "SUPERVIS_MODEL", "SUPERVIS_THINKING", "SUPERVIS_AUTO_ESCALATE"):
             monkeypatch.delenv(var, raising=False)
         return load_config()

@@ -4,13 +4,13 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from supervisor import config as cfg
-from supervisor.app import SupervisApp
-from supervisor.commands import dispatch
-from supervisor.config import DEFAULT_BASE_URL, DEFAULT_MODEL, DEFAULT_PRO_MODEL, Config
-from supervisor.deepseek import _api_call
-from supervisor.pricing import clear_user_pricing, price_for
-from supervisor.session import Session
+from supervis import config as cfg
+from supervis.app import SupervisApp
+from supervis.commands import dispatch
+from supervis.config import DEFAULT_BASE_URL, DEFAULT_MODEL, DEFAULT_PRO_MODEL, Config
+from supervis.deepseek import _api_call
+from supervis.pricing import clear_user_pricing, price_for
+from supervis.session import Session
 
 
 @pytest.fixture(autouse=True)
@@ -195,6 +195,6 @@ class TestClientWiring:
 
         app = FakeApp()
         app.session.base_url = "https://openrouter.ai/api/v1"
-        with patch("supervisor.commands.DEFAULT_BASE_URL", DEFAULT_BASE_URL):
+        with patch("supervis.commands.DEFAULT_BASE_URL", DEFAULT_BASE_URL):
             dispatch("/config", app)
         assert "https://openrouter.ai/api/v1" in app.log.text

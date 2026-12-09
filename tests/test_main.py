@@ -1,11 +1,11 @@
-"""Tests for supervisor.main — argument parsing and startup preflight."""
+"""Tests for supervis.main — argument parsing and startup preflight."""
 
 from unittest.mock import patch
 
 import pytest
 
-from supervisor import __version__
-from supervisor.main import build_parser, main
+from supervis import __version__
+from supervis.main import build_parser, main
 
 
 def test_version_flag_exits_zero(capsys):
@@ -47,8 +47,8 @@ def test_missing_directory_exits_one(capsys, tmp_path):
 def test_missing_claude_binary_exits_one(capsys, tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     with (
-        patch("supervisor.logging_config.setup_logging"),
-        patch("supervisor.claude.shutil.which", return_value=None),
+        patch("supervis.logging_config.setup_logging"),
+        patch("supervis.claude.shutil.which", return_value=None),
         pytest.raises(SystemExit) as exc,
     ):
         main([str(tmp_path)])

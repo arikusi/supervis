@@ -2,7 +2,7 @@
 
 import stat
 
-from supervisor import config as cfg
+from supervis import config as cfg
 
 
 class TestBrokenToml:

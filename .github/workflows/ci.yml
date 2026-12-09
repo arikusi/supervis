@@ -14,8 +14,8 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install ruff
-      - run: ruff check supervisor/ tests/
-      - run: ruff format --check supervisor/ tests/
+      - run: ruff check supervis/ tests/
+      - run: ruff format --check supervis/ tests/
 
   typecheck:
     runs-on: ubuntu-latest
@@ -25,7 +25,7 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -e ".[dev]"
-      - run: mypy supervisor/ --ignore-missing-imports
+      - run: mypy supervis/ --ignore-missing-imports
 
   test:
     runs-on: ubuntu-latest

@@ -1,4 +1,4 @@
-"""Tests for supervisor.claude module — output truncation and timeout logic."""
+"""Tests for supervis.claude module — output truncation and timeout logic."""
 
 import asyncio
 import json
@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from supervisor.claude import claude_available, run_claude
+from supervis.claude import claude_available, run_claude
 
 
 def _make_stream_line(text: str) -> bytes:
@@ -177,7 +177,7 @@ async def test_failure_surfaces_stderr():
 
 
 def test_claude_available_reflects_path():
-    with patch("supervisor.claude.shutil.which", return_value="/usr/bin/claude"):
+    with patch("supervis.claude.shutil.which", return_value="/usr/bin/claude"):
         assert claude_available() is True
-    with patch("supervisor.claude.shutil.which", return_value=None):
+    with patch("supervis.claude.shutil.which", return_value=None):
         assert claude_available() is False

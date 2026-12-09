@@ -19,7 +19,7 @@ A few things that make reviews easier:
 ## Project structure
 
 ```
-supervisor/
+supervis/
   main.py            — CLI entry point, argument parsing, startup preflight
   app.py             — Textual App: layout, key bindings, event bridge
   orchestrator.py    — async message loop, drives the agent

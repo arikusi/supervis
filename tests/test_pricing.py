@@ -2,8 +2,8 @@
 
 from pytest import approx
 
-from supervisor.pricing import PRICING, clear_user_pricing, price_for, register_pricing
-from supervisor.session import CostTracker
+from supervis.pricing import PRICING, clear_user_pricing, price_for, register_pricing
+from supervis.session import CostTracker
 
 
 class TestPriceFor:

@@ -1,4 +1,4 @@
-"""Tests for supervisor.widgets.input_bar module.
+"""Tests for supervis.widgets.input_bar module.
 
 Reading history is plain state, but assigning `value` runs Textual's reactive
 machinery, which needs a running app — so the navigation tests mount the widget.
@@ -9,7 +9,7 @@ from contextlib import asynccontextmanager
 import pytest
 from textual.app import App, ComposeResult
 
-from supervisor.widgets.input_bar import InputBar
+from supervis.widgets.input_bar import InputBar
 
 
 class TestInputBarHistory:

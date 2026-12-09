@@ -1,11 +1,11 @@
-"""Tests for supervisor.memory module."""
+"""Tests for supervis.memory module."""
 
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from supervisor.memory import _clean_for_summarize, _safe_tail_start, summarize_if_needed
-from supervisor.session import Session
+from supervis.memory import _clean_for_summarize, _safe_tail_start, summarize_if_needed
+from supervis.session import Session
 
 
 def _make_session(messages) -> Session:

@@ -1,8 +1,8 @@
-"""Tests for supervisor.session module."""
+"""Tests for supervis.session module."""
 
 from unittest.mock import MagicMock
 
-from supervisor.session import ESCALATE_AFTER, REPEAT_THRESHOLD, STUCK_CAP, CostTracker, Session
+from supervis.session import ESCALATE_AFTER, REPEAT_THRESHOLD, STUCK_CAP, CostTracker, Session
 
 
 class TestCostTracker:
