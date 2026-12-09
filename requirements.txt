@@ -1,2 +1,0 @@
-openai>=2.0.0
-textual>=0.89.0

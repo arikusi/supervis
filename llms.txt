@@ -1,26 +1,33 @@
 # supervis
 
-> DeepSeek V4-powered supervisor that drives Claude Code autonomously through software projects. Automatic model tiering (flash for routine steps, pro on escalation), self-correction when stuck, turn and cost caps, TOML config, and a full TUI with live output and message queuing. Works with any OpenAI-compatible endpoint, not only DeepSeek.
+> A command-line tool in which a cheap supervisor model (DeepSeek by default, any OpenAI-compatible endpoint) drives Claude Code toward a goal and checks the result before reporting it done. It keeps a plan, reads the diff, runs the project's own verify commands and trusts their exit codes. Terminal UI, or headless with `supervis -p "task"`, JSON output and exit codes for CI. Sessions can be resumed and every run leaves a JSONL audit log.
 
 ## Docs
 
-* [README](https://github.com/arikusi/supervis/blob/main/README.md) — install, usage, config, model switching, architecture
-* [Changelog](https://github.com/arikusi/supervis/blob/main/CHANGELOG.md) — version history
-* [Full docs (single file)](https://github.com/arikusi/supervis/blob/main/llms-full.txt) — everything in one context-window-friendly file
-* [PyPI](https://pypi.org/project/supervis/) — package page
-
-## Overview
-
-supervis is a TUI tool that uses DeepSeek V4 as a supervisor to orchestrate Claude Code. You describe what you want, DeepSeek breaks it into steps, sends each step to Claude Code, and keeps going until the task is complete. Watch Claude work in real time. Type while the agent works.
-
-supervis tiers its own thinking: routine steps run on `deepseek-v4-flash`, and it escalates to `deepseek-v4-pro` for hard architectural decisions or when Claude Code gets stuck and needs a re-plan. Configuration is TOML-based with global, per-project, and env var layers. Pin a model with `/model`, or let supervis tier automatically. Set cost budgets to cap spending. Export conversations to markdown or JSON.
+* [README](https://github.com/arikusi/supervis/blob/main/README.md): install, verify commands, headless mode, sessions, permission modes, configuration, cost
+* [Full docs in one file](https://github.com/arikusi/supervis/blob/main/llms-full.txt): CLI reference, run outcomes and exit codes, JSON schema, audit log records, every config key, the worker protocol, the security model
+* [Changelog](https://github.com/arikusi/supervis/blob/main/CHANGELOG.md): version history; 2.0.0 lists the breaking changes from 1.x
+* [SECURITY.md](https://github.com/arikusi/supervis/blob/main/SECURITY.md): what is trusted, what leaves the machine, what is stored on disk
+* [CONTRIBUTING.md](https://github.com/arikusi/supervis/blob/main/CONTRIBUTING.md): dev setup, checks, project structure
+* [PyPI](https://pypi.org/project/supervis/): package page
 
 ## Quick start
 
 ```bash
-pipx install supervis
-cd myproject
-supervis
+uv tool install supervis        # or: pipx install supervis
+export SUPERVIS_API_KEY=sk-...  # DEEPSEEK_API_KEY also works
+cd your-project
+supervis                                                        # terminal UI
+supervis -p "add a /health endpoint with a test" --verify "pytest -q"   # headless
 ```
 
-Requires the Claude Code CLI and a DeepSeek API key (or a key for any other OpenAI-compatible endpoint).
+Requires Python 3.10+, the Claude Code CLI (2.1.302+ for the default permission mode) and an API key for the supervisor model. Linux and macOS; WSL on Windows.
+
+## Key facts
+
+* Version 2.0.0. Python package and command are both `supervis`.
+* Verify commands (`verify = [...]`, `--verify`, `SUPERVIS_VERIFY`) must exit 0 before a run ends as done.
+* Headless exit codes: 0 done, 1 error, 2 needs a person (blocked, stuck, verify still failing), 3 stopped by a limit, 130 interrupted.
+* Default permission mode for Claude Code is `auto`. `bypassPermissions` is opt-in and cannot be enabled by a project's config file.
+* Sessions: `--resume [id]`, `--continue`, `--sessions`. Files in `~/.local/share/supervis/`.
+* Supervisor models: `deepseek-flash` for routine turns, `deepseek-v4-pro` on escalation. Any OpenAI-compatible endpoint works through `base_url`.

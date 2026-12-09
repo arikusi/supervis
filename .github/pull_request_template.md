@@ -8,8 +8,9 @@
 
 ## Checklist
 
-* [ ] `ruff check supervisor/ tests/` and `ruff format --check supervisor/ tests/` pass
-* [ ] `mypy supervisor/ --ignore-missing-imports` passes
+* [ ] `ruff check supervis/ tests/` and `ruff format --check supervis/ tests/` pass
+* [ ] `mypy supervis/ --ignore-missing-imports` passes
 * [ ] `pytest` passes and coverage stays above the floor
 * [ ] Tests cover the new behavior (no test hits a real API or spawns a real Claude Code process)
 * [ ] CHANGELOG.md has an entry if this is user-visible
+* [ ] README.md and llms-full.txt are updated if a flag, setting or command changed

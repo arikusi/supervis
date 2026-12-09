@@ -1,10 +1,10 @@
-"""Tests for supervisor.queue module."""
+"""Tests for supervis.queue module."""
 
 import asyncio
 
 import pytest
 
-from supervisor.queue import MessageQueue
+from supervis.queue import MessageQueue
 
 
 class TestMessageQueue:

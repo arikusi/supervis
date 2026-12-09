@@ -1,5 +1,92 @@
 # Changelog
 
+## 2.0.0 (unreleased)
+
+supervis used to hand Claude Code a prompt and believe whatever came back. 2.0 gives it a goal to hold on to and a way to check the result. The supervisor keeps a plan, the worker reports in a structured form, the project's own checks decide whether the work is finished, and the whole thing runs without a terminal UI when you want it to.
+
+The loop, the worker layer and the session model were rewritten. Read the breaking changes before upgrading.
+
+### Breaking
+
+* **The import package is `supervis`, not `supervisor`.** The distribution was always called `supervis`, but it installed a top-level `supervisor/`, which is the import name of supervisord. Installed side by side, each overwrote the other. The `supervis` command is unchanged; only `import supervisor` and `python -m supervisor.main` break.
+* **Claude Code no longer runs with `bypassPermissions` by default.** The default permission mode is `auto`, where Claude Code's classifier reviews each action. Headless auto mode needs Claude Code 2.1.302 or newer; on an older version supervis stops at startup and says so instead of quietly running unchecked. To get the old behavior back, pass `--permission-mode bypassPermissions` or set it in your own config.
+* **The supervisor's own shell is only there under `bypassPermissions`.** In every other mode `run_shell` is not offered to the model. A supervisor that can run arbitrary commands would make the worker's permission mode meaningless.
+* **A project's `.supervis/config.toml` can no longer do two things.** It cannot set `base_url` unless it brings its own `api_key`, so a repository cannot send your key to another server. It cannot set `permission_mode = "bypassPermissions"`. Both are ignored with a warning.
+* **The default model is `deepseek-flash`** (DeepSeek V4.1 Flash). `deepseek-v4-flash` in an existing config is remapped with a one-line notice, like the older retired names.
+* **`/model` lost the aliases `chat`, `chat-fast` and `reasoner`.** They named models DeepSeek retired in July. `flash`, `flash-fast`, `pro`, `pro-fast` and `auto` remain.
+* **`/model` no longer restarts the Claude Code conversation.** Changing the supervisor's model has nothing to do with the worker's context. `/worker new` starts a fresh worker conversation when you want one.
+* **`/undo` only stashes.** With a clean tree it used to run `git revert HEAD`, which reverts the last commit no matter who made it. It now sets uncommitted changes aside with `git stash` and says how to get them back.
+* **DeepSeek's request extensions are sent by endpoint, not by model name.** `thinking` and `reasoning_effort` go out when `base_url` is a deepseek.com address. A model called `deepseek-something` on another provider no longer gets them.
+* **Windows is no longer listed as supported.** It never worked: the worker and the verify runner rely on POSIX process groups. Use WSL.
+* **`requirements.txt` is gone.** `pyproject.toml` is the only list of dependencies. Minimums are now `openai>=2.29` and `textual>=8.2`.
+
+### Added
+
+**A goal-driven loop**
+
+* **A plan the supervisor keeps and you can see.** `update_plan` holds the steps and their status. The TUI shows it in a panel above the input, `/plan` prints it, and it survives compaction, so a long run does not forget where it is.
+* **`finish` ends a run on purpose.** Status `done` or `blocked`, with a summary. A run now ends with an outcome: `done`, `blocked`, `verify_failed`, `stuck`, `max_turns`, `budget`, `error` or `interrupted`.
+* **Verify commands.** `verify = ["ruff check .", "pytest -q"]` in config, `--verify` on the command line, or `SUPERVIS_VERIFY`. supervis runs them itself before it accepts `done`. Exit codes decide, not anyone's description of them. A red check sends the output back to the supervisor; after three bounces the run ends as `verify_failed` instead of looping. Each command has a timeout (`verify_timeout`, 900 seconds), runs in its own process group so a hung grandchild dies with it, and stops at once on Ctrl+Z. `/verify` runs them on demand.
+* **`review_changes`.** The supervisor can read the diff of everything that changed since the session began, including new untracked files. Uncommitted work that was already there when the session started is left out of it.
+* **The gate only runs when there is something to check.** supervis fingerprints the working tree before and after each worker step. A step that only read code does not trigger a re-verify, and the supervisor is told that nothing changed. The supervisor's own shell is fingerprinted the same way, so a change made there arms the gate too. When the supervisor has already run `verify`, seen green and touched nothing since, that result stands and the commands are not run a second time.
+* **Stopping with work left over is not "done".** If the supervisor stops talking while its plan still has open steps, it gets one reminder; a second such stop ends the run as `blocked`.
+
+**The worker**
+
+* **Structured reports.** Claude Code is asked for a closing report through `--json-schema`: status (`done`, `blocked`, `failed`), summary, what it verified, open issues. Success is no longer guessed from the prose. The old phrase matching is kept only as a fallback for a run that produced no report.
+* **Permission denials are visible.** When the permission mode denies an action, the supervisor sees which one and is told it did not happen.
+* **Worker settings.** `[worker]` in config, `/worker` in the TUI: `model`, `effort` (`low` to `max`), `report`. The supervisor can also ask for a different effort on a single step.
+* **`/permissions`** shows or changes the permission mode for the next step.
+* **Two idle clocks.** `claude_idle_timeout` (600 seconds) applies while Claude Code should be generating, `claude_timeout` (1800 seconds) while one of its tools is running. A wedged process is noticed in ten minutes without killing a thirty-minute build. After a few quiet minutes the TUI says what the worker is waiting on.
+* **A worker conversation that has disappeared is replaced.** If the Claude Code session to resume no longer exists, the step runs in a fresh one and the supervisor is told the worker has no memory of earlier steps.
+* **The worker's closing summary is shown, briefly.** Up to ten lines of it under the step, in the TUI and in headless text output, and not at all when the worker already said the same thing in its own streamed text. Tool lines show paths relative to the project instead of absolute ones.
+* **Worker cost is tracked.** Claude Code's own figure per run, shown as `claude ≈$0.42` and kept apart from the supervisor's API spend, because on a subscription nobody is billed that amount.
+
+**Headless, sessions, audit**
+
+* **`supervis -p "task"`** runs one task without the TUI. Progress goes to stderr, the answer to stdout. `--output-format json` prints a single result object; `stream-json` prints one JSON line per event and the result last. The task can come from stdin. Exit codes: 0 done, 1 error, 2 needs a person (blocked, stuck or verify still failing), 3 stopped by a limit, 130 interrupted. It never prompts for a key.
+* **Sessions are saved** after every run to `~/.local/share/supervis/sessions/`. `--resume [id]`, `--continue` and `--sessions` on the command line, `/sessions` in the TUI. A resumed session gets the current system prompt and keeps its conversation, plan, costs and worker conversation. `/reset` starts a new session id and leaves the old one resumable.
+* **An audit log,** one JSONL file per session in `~/.local/share/supervis/audit/`: each supervisor turn with model and token counts, each worker run with status and cost, each tool call, each verify result. `--no-save` turns both records off for a run; `persist = false` and `audit = false` do it permanently.
+* **Messages typed during a run reach the supervisor between steps.** They used to wait for the whole run to end.
+* **`--max-turns`, `--max-cost`, `--permission-mode`, `--verify`** on the command line, and matching `SUPERVIS_*` environment variables.
+
+**Supervisor**
+
+* **`reasoning_effort` and `pro_reasoning_effort`** (`low`, `high`, `max`). The base tier defaults to `high`, the escalation tier to `max`.
+* **`AGENTS.md` is read** as project guidance when there is no `.supervis/SUPERVIS.md`. Either file is capped at 24,000 characters, since it is sent on every request.
+* **`/compact`** compacts the conversation on demand.
+* **`update_check = false`** (or `SUPERVIS_UPDATE_CHECK=0`) turns off the one PyPI request the TUI makes at startup.
+* **SECURITY.md** states what is trusted, what leaves the machine and what is written to disk.
+
+### Fixed
+
+* **Compaction was counted in messages, not tokens.** Forty short messages triggered it while ten enormous ones did not. It now runs when a request's prompt passes `compact_tokens` (100,000). The summary keeps your recent requests verbatim and carries the plan across.
+* **The summarizer's API calls were never billed.** Every compaction was spend the status bar did not show.
+* **Worker cost would have been counted several times over.** Claude Code's `total_cost_usd` is cumulative across resumes of a conversation; the per-run slice is used now.
+* **DeepSeek's peak hours were ignored.** Prices double on weekdays from 01:00 to 04:00 and 06:00 to 10:00 UTC, and the cost tracker now applies that. Rates were re-checked on 2026-12-09: flash $0.15 input, $0.003 cached, $0.60 output; pro $0.66, $0.022, $1.98 per million tokens, off-peak.
+* **The supervisor's file tools could read outside the project.** `read_file`, `list_files` and `search_code` are confined to the project directory.
+* **A prompt starting with a dash could be read as a flag.** The worker's prompt goes in over stdin, which also removes the argument-size limit for long prompts.
+* **`/reset` during a run left the old run going,** writing into the session that had just been cleared. It is interrupted first. A message typed before `/reset` is no longer replayed into the fresh session.
+* **A filename with a space in it broke the list of untracked files,** and a binary diff could raise a decode error.
+* **The log file's path was fixed at import time,** handlers stacked up on repeated setup, and an unwritable data directory aborted startup. The file is created 0600 and logs at INFO unless `--debug` is given.
+* **The status bar lost the cost on a narrow terminal.** At 80 columns the line was cut off on the right, where the cost is. It now drops the token counts first and keeps the money.
+* **The update check blocked the event loop** for as long as PyPI took to answer. It runs in a thread, and the upgrade hint names `uv tool upgrade` next to `pipx upgrade`.
+* **Session, audit and log files are created 0600.**
+
+### Changed
+
+* The supervisor's module is `agent.py`, not `deepseek.py`. It has not been DeepSeek-only since 1.3.0.
+* The system prompt was rewritten around goals, evidence and stopping. It tells the supervisor that a report is a claim and a diff is evidence.
+* A plain answer ends the run without the gate. If no tool ran, there is nothing to verify, and a question about the code should not start the test suite.
+* The log file defaults to INFO. Message previews moved to DEBUG.
+* CI and the dev tooling moved to current releases: openai 3.x (built on httpx2), Textual 8.2, pytest 9, ruff 0.17, mypy 2. The suite no longer imports `httpx`.
+* CI gained three jobs: one that installs the oldest dependency versions `pyproject.toml` allows and runs the suite against them, one on macOS (reporting only, for now), and a wheel smoke test that installs the built package and runs it. The dependency audit now resolves and audits supervis's own dependencies; before, it installed `pip-audit` into an empty environment and audited that. Workflows run with a read-only token.
+* PEP 639 license metadata (`license = "MIT"`), which needs setuptools 77 or newer to build.
+
+### Housekeeping
+
+Tests 294 to 723, coverage 87% to 96%. New suites for the verify runner, the session store, the audit log, headless mode, the prompts and the plan panel. Headless mode is tested not to import Textual.
+
 ## 1.3.0 (2026-08-02)
 
 Safety rails, any OpenAI-compatible provider, and the test suite that should have been there already.

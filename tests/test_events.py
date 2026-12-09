@@ -8,7 +8,7 @@ import logging
 
 import pytest
 
-from supervisor.events import Event, EventType, emit, subscribe, unsubscribe
+from supervis.events import Event, EventType, emit, subscribe, unsubscribe
 
 
 @pytest.fixture
@@ -78,7 +78,7 @@ class TestSubscriberFailure:
         subscribe(explode)
         subscribe(received.append)
         try:
-            with caplog.at_level(logging.ERROR, logger="supervisor.events"):
+            with caplog.at_level(logging.ERROR, logger="supervis.events"):
                 emit(EventType.STATUS, text="still delivered")
         finally:
             unsubscribe(explode)
