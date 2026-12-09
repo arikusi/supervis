@@ -1,258 +1,404 @@
 # supervis — full documentation
 
-DeepSeek V4-powered supervisor that drives Claude Code autonomously through software projects. Version 1.3.0. Works with DeepSeek by default and with any OpenAI-compatible endpoint via base_url.
+supervis is a command-line tool in which a supervisor model drives Claude Code toward a goal and checks the result before reporting it done. Version 2.0.0. Python package and command: `supervis`. License: MIT. Source: https://github.com/arikusi/supervis
 
-## What it is
+The supervisor is DeepSeek by default and can be any OpenAI-compatible chat-completions endpoint. The worker is the Claude Code CLI, run as a local subprocess. supervis has a terminal UI and a headless mode (`supervis -p "task"`) with JSON output and exit codes.
 
-supervis is a TUI tool that sits between you and Claude Code. Instead of writing prompts for Claude Code yourself, you tell supervis what you want and DeepSeek manages the entire execution: planning steps, sending tasks to Claude Code, verifying results, and continuing until the job is done. You watch it all happen in real time.
+## What it does
 
-supervis runs on two DeepSeek V4 models and tiers between them automatically: routine steps run on the cheap, fast `deepseek-v4-flash`, and it escalates to `deepseek-v4-pro` for hard architectural decisions or when Claude Code gets stuck and the plan needs rethinking. You can pin a model with `/model` or leave tiering on. Configuration is TOML-based with global, per-project, and environment variable layers. Cost budgets let you cap session spending.
+You state a goal once. The supervisor model:
+
+1. writes a plan (for anything beyond a couple of steps) and keeps it current,
+2. sends Claude Code one step at a time and reads the structured report that comes back,
+3. reads the diff of what changed,
+4. calls `finish` when it believes the goal is met.
+
+Before a run may end as done, supervis runs the project's verify commands itself and looks at their exit codes. A failing command sends the output back to the supervisor. The supervisor directs and reviews; it does not explore the repository itself, which keeps its token use low.
+
+## Requirements
+
+* Python 3.10 or newer, Linux or macOS. On Windows use WSL.
+* Claude Code CLI installed and authenticated (`claude` on PATH). A subscription is enough; no Anthropic API key is needed. Claude Code 2.1.302 or newer for the default permission mode (`auto`); 2.1.259 or newer for `--permission-prompts none`.
+* An API key for the supervisor model. DeepSeek by default: https://platform.deepseek.com/api-keys
 
 ## Install
 
 ```bash
+uv tool install supervis
+# or
 pipx install supervis
 ```
 
-Requirements:
-* Python 3.10+
-* Claude Code CLI installed and authenticated
-* DeepSeek API key (https://platform.deepseek.com/api-keys)
+Runtime dependencies: `openai>=2.29`, `textual>=8.2`, `tomli` on Python 3.10.
 
-## Usage
+## Quick start
 
 ```bash
-cd myproject
-supervis
+export SUPERVIS_API_KEY=sk-...        # DEEPSEEK_API_KEY also works
+cd your-project
+
+supervis                               # terminal UI
+supervis -p "add a /health endpoint with a test" --verify "pytest -q"   # headless
 ```
 
-Type your request. DeepSeek plans the approach using thinking mode, then sends steps to Claude Code one by one. You can type while the agent works — messages queue and are processed after the current step.
+Without a key in the environment or config, an interactive start asks for one and saves it to `~/.config/supervis/config.toml` (mode 0600). Headless mode never prompts; a missing key is exit code 1.
 
-On startup, supervis does a non-blocking check against PyPI and notifies you if a newer version is available.
+## Command line
 
-## TUI Layout
+```
+supervis [DIRECTORY] [-p [PROMPT]] [--output-format {text,json,stream-json}]
+         [-r [SESSION]] [-c] [--sessions]
+         [--permission-mode MODE] [--verify COMMAND]... [--max-turns N] [--max-cost USD]
+         [--no-save] [--debug] [--version]
+```
 
-supervis uses a Textual-based terminal UI with three sections:
+* `DIRECTORY`: project to work in. Default: current directory.
+* `-p, --print [PROMPT]`: run one task without the TUI and exit. With no PROMPT, or `-`, the task is read from stdin.
+* `--output-format`: with `-p`. `text` (default), `json` (one result object), `stream-json` (JSON lines as events happen, result object last).
+* `-r, --resume [SESSION]`: resume a saved session by id or unique id prefix. With no id, the most recent session for this project.
+* `-c, --continue`: resume the most recent session for this project.
+* `--sessions`: list saved sessions for this project and exit. Needs neither Claude Code nor an API key.
+* `--permission-mode`: `auto`, `acceptEdits`, `plan`, `dontAsk`, `default`, `manual`, `bypassPermissions`.
+* `--verify COMMAND`: a command that must exit 0 before a task counts as done. Repeatable. Replaces `verify` from config.
+* `--max-turns N`: cap on supervisor turns per task.
+* `--max-cost USD`: cap on supervisor API spend.
+* `--no-save`: do not save this session or write its audit log.
+* `--debug`: debug-level logs, mirrored to stderr.
 
-* **Output area** (top, scrollable): Shows DeepSeek's responses, Claude Code's live output (text + tool calls), system messages, and cost tracking.
-* **Status bar** (middle): Shows thinking state, current model, queued message count, and cumulative cost.
-* **Input bar** (bottom): Fixed input field. Type anytime, even while the agent works.
+## Run outcomes and exit codes
+
+Every run ends with one outcome.
+
+| Outcome | Meaning | Headless exit code |
+|---------|---------|--------------------|
+| `done` | Goal met; verify commands passed if any are configured and the tree changed | 0 |
+| `error` | API failure, bad key, crash | 1 |
+| `blocked` | The supervisor needs something from the user | 2 |
+| `verify_failed` | Verify commands still failing after three bounces | 2 |
+| `stuck` | Five attempts in a row failed the same way | 2 |
+| `max_turns` | The turn cap was reached | 3 |
+| `budget` | `max_cost` was reached | 3 |
+| `interrupted` | Ctrl+Z in the TUI, SIGINT in headless mode | 130 |
+
+Rules that decide the outcome:
+
+* A reply with no tool call in a run where no tool has run is a plain answer. It ends the run as `done` without running verify.
+* `finish(status="done")` and a natural stop after work was done both go through the verify gate.
+* If the supervisor stops while its plan has unfinished steps, it gets one reminder. A second such stop ends the run as `blocked`.
+* `finish(status="blocked")` ends the run without running verify.
+
+## Headless output
+
+`text`: progress on stderr, final answer on stdout. The last stderr line summarizes: `[done · verify 1/1 checks passed · in 16.5k  14.6k cached · out 0.6k · $0.0007 · claude ≈$0.63 · session ef86b8f1b4e3]`. The answer is written to stdout only for `done`, `blocked`, `verify_failed` and `interrupted`; other outcomes explain themselves on stderr and leave stdout empty.
+
+`json`: exactly one JSON object on stdout, nothing on stderr unless something fails outside the run.
+
+```json
+{
+  "type": "result",
+  "status": "done",
+  "ok": true,
+  "exit_code": 0,
+  "summary": "what was done, in the supervisor's words",
+  "turns": 3,
+  "session_id": "a43da6cd386b",
+  "claude_session_id": "10ce09fe-0920-43d4-9308-03883d2b0b6a",
+  "verify": {"ok": true, "checks": [{"command": "pytest -q", "exit_code": 0, "seconds": 3.1, "note": ""}]},
+  "plan": [{"title": "Add the endpoint", "status": "done"}],
+  "cost": {
+    "supervisor_usd": 0.002698,
+    "input_tokens": 30881,
+    "cached_input_tokens": 21632,
+    "output_tokens": 2077,
+    "worker_usd_estimate": 4.2247,
+    "worker_runs": 3
+  }
+}
+```
+
+`verify` is null when no verify commands ran in the run. `supervisor_usd` is null when the model has no known price. `worker_usd_estimate` is Claude Code's own figure at API list prices.
+
+`stream-json`: one JSON object per line. Each has a `type` and the event's fields. Types: `supervisor_start`, `supervisor_done` (with `text` and `cost`), `supervisor_error`, `supervisor_retry`, `claude_start`, `claude_text`, `claude_tool`, `claude_quiet`, `claude_done`, `claude_error`, `tool_exec`, `plan_update`, `verify_start`, `verify_result`, `status`, `model_switch`, `summary`, `queue_update`, `run_outcome`, and finally the `result` object shown above. Token-by-token text and reasoning events are not emitted; the finished turn carries the text.
+
+## Verify commands
+
+```toml
+# .supervis/config.toml
+verify = ["ruff check .", "pytest -q"]
+```
+
+Also: `--verify` (repeatable), or `SUPERVIS_VERIFY` with one command per line.
+
+* Commands run through the shell in the project directory, in order. The first failure stops the sequence; later commands are listed as not run.
+* The exit code decides. Output is captured (stdout and stderr together) and shown to the supervisor only for a failing command, clipped to its start and its end.
+* Timeout per command: `verify_timeout`, default 900 seconds. Each command runs in its own process group and the whole group is killed on timeout or interrupt. stdin is closed.
+* The gate runs only when the working tree changed since the checks last passed. supervis fingerprints the tree (HEAD, `git status`, `git diff`, untracked file sizes and times) before and after every worker step. Outside a git repository every step counts as a change.
+* A red check bounces the run back to the supervisor with the failing output. After 3 bounces the run ends as `verify_failed`.
+* If the supervisor called `verify` itself, saw green, and changed nothing afterwards, that result is reused instead of running the commands twice.
+* `/verify` in the TUI runs them on demand.
+
+## The worker (Claude Code)
+
+Each step runs:
+
+```
+claude -p --output-format stream-json --verbose --permission-mode <mode>
+       [--permission-prompts none] (--session-id <uuid> | --resume <uuid>)
+       [--model <name>] [--effort <level>]
+       --append-system-prompt <brief> [--json-schema <report schema>]
+```
+
+The prompt is sent over stdin. The brief tells Claude Code that it is being driven by an automated supervisor, that nobody can answer questions mid-task, and that it must report honestly.
+
+The closing report is requested through `--json-schema` and has: `status` (`done`, `blocked`, `failed`), `summary`, `verification` (what it ran to check the work), `open_issues`. The supervisor receives a status line, the report, tool counts, tool errors, permission denials and the worker's text. A run with no report falls back to scanning the text for failure phrases.
+
+Worker statuses seen by the supervisor: `done`, `blocked`, `failed`, `error`, `timeout`, `interrupted`.
+
+Timeouts are idle timeouts. `claude_idle_timeout` (600 s) applies while Claude Code should be generating; `claude_timeout` (1800 s) applies while one of its tools is running. On a stall the process is killed and the output so far is returned.
+
+Settings: `[worker] model`, `effort` (`low`, `medium`, `high`, `xhigh`, `max`), `report` (bool). The supervisor may request a different effort for a single step. `/worker new` starts a fresh Claude Code conversation.
+
+If the Claude Code conversation to resume no longer exists, the step is re-run in a fresh conversation and the supervisor is told the worker has no memory of earlier steps.
+
+## Permission modes
+
+The mode is passed to Claude Code. Default: `auto`.
+
+| Mode | Effect |
+|------|--------|
+| `auto` | Claude Code's classifier reviews each action; risky ones are blocked |
+| `acceptEdits` | File edits allowed; other actions follow Claude Code's permission rules |
+| `plan` | Read and plan only |
+| `dontAsk`, `default`, `manual` | Only what Claude Code's permission rules allow |
+| `bypassPermissions` | No checks |
+
+With `--permission-prompts none`, anything that would prompt is denied. Denials are reported to the supervisor, which must find another way or finish as `blocked`.
+
+`auto` in headless Claude Code needs version 2.1.302. On an older version supervis exits at startup with instructions, rather than falling back to a mode with no checks.
+
+`bypassPermissions` is never selected automatically and cannot be set from a project's config file. It is the only mode in which the supervisor has the `run_shell` tool.
+
+## Supervisor tools
+
+* `run_claude(prompt, continue_session, effort)`: give Claude Code one step.
+* `update_plan(steps)`: write or revise the plan. Each step has `title` and `status` (`pending`, `in_progress`, `done`, `skipped`).
+* `verify()`: run the verify commands now. Offered only when verify commands are configured.
+* `review_changes()`: git diff of everything changed since the session began, plus new untracked files. Work that was uncommitted before the session started is excluded.
+* `finish(status, summary)`: end the run as `done` or `blocked`.
+* `escalate(reason)`: run the next step on the pro model.
+* `read_file(path)`, `list_files(pattern)`, `search_code(pattern, path)`: confined to the project directory.
+* `get_git_status()`: status and recent commits.
+* `run_shell(command)`: only under `bypassPermissions`.
+
+## Sessions and the audit log
+
+Sessions are saved after every run to `~/.local/share/supervis/sessions/<id>.json`: conversation, plan, recent user requests, costs, model state, the Claude Code session id, the baseline for `review_changes`. No credentials.
+
+Resume with `--resume [id]`, `--continue`, or list with `--sessions` / `/sessions`. A resumed session gets the current system prompt. `/reset` starts a new session id; the old session stays on disk.
+
+The audit log is `~/.local/share/supervis/audit/<id>.jsonl`, one JSON object per line with `ts`, `session`, `kind` and fields per kind:
+
+* `session_start`: version, project_dir, resumed, headless, model, pro_model, base_url, permission_mode, verify, claude_version
+* `user_message`: text
+* `supervisor_turn`: model, thinking, input_tokens, cached_tokens, output_tokens, cost_usd, content, tool_calls
+* `worker_run`: prompt, claude_session_id, resumed, status, summary, verification, open_issues, permission_denials, cost_usd, num_turns, tool_calls, tool_errors, duration_s, tools, changed_tree
+* `tool`: name, arguments, result_chars
+* `plan`: the plan after an update
+* `verify`: ok, checks
+* `compaction`: what was compacted
+* `outcome`: status, summary, turns, verify
+
+Long text fields are clipped at 4000 characters. All files are mode 0600. `--no-save`, `persist = false` and `audit = false` turn the records off. `SUPERVIS_DATA_DIR` or `XDG_DATA_HOME` move them.
 
 ## Configuration
 
-supervis uses TOML config files with layered resolution. Each layer overrides the previous:
-
-1. Built-in defaults
-2. Global config: `~/.config/supervis/config.toml`
-3. Project config: `.supervis/config.toml`
-4. Environment variables (highest priority)
-
-### Config file format
+Layers, each overriding the previous: built-in defaults, `~/.config/supervis/config.toml`, `<project>/.supervis/config.toml`, environment variables, command-line flags.
 
 ```toml
 api_key = "sk-..."
 base_url = "https://api.deepseek.com"
-model = "deepseek-v4-flash"
+model = "deepseek-flash"
 pro_model = "deepseek-v4-pro"
 thinking = true
 auto_escalate = true
+reasoning_effort = "high"        # low | high | max
+pro_reasoning_effort = "max"
+permission_mode = "auto"
+verify = ["ruff check .", "pytest -q"]
+persist = true
+audit = true
+update_check = true
+
+[worker]
+model = ""                       # e.g. "sonnet"; empty uses Claude Code's default
+effort = ""                      # low | medium | high | xhigh | max
+report = true
 
 [behavior]
-max_cost = 1.00
-max_turns = 50
-shell_timeout = 15
+max_cost = 1.00                  # default: no limit
+max_turns = 50                   # 0 disables
+verify_timeout = 900
+claude_idle_timeout = 600
 claude_timeout = 1800
+compact_tokens = 100000
 truncation_limit = 16000
+shell_timeout = 15
+
+[pricing."provider/model-id"]    # USD per 1M tokens, for models without a built-in price
+input = 0.60
+cached = 0.15
+output = 2.50
 ```
 
-All settings can also be written as flat keys (without the `[behavior]` section) for convenience.
+`[behavior]` keys are also accepted at the top level. A bad value is reported and skipped; the rest of the file still applies. Invalid TOML is reported at startup.
 
-### Available settings
+### Environment variables
 
-* `api_key` — DeepSeek API key
-* `model` — base/driver model, used for routine steps (default `deepseek-v4-flash`)
-* `pro_model` — escalation model, used for hard moments (default `deepseek-v4-pro`)
-* `thinking` — enable thinking mode (true/false)
-* `auto_escalate` — let supervis escalate to pro automatically when stuck (default true)
-* `max_cost` — session cost limit in USD. Warns at 80%, stops at 100%.
-* `base_url` — provider endpoint, any OpenAI-compatible API (default: `https://api.deepseek.com`)
-* `[pricing."model-id"]` — USD per 1M tokens (`input`, `output`, optional `cached`) for models supervis has no rate card for
-* `max_turns` — tool-calling turns one user message may trigger before supervis stops (default: 50, `0` disables)
-* `shell_timeout` — seconds before shell commands time out (default: 15)
-* `claude_timeout` — seconds of silence from Claude Code before the subprocess is killed (default: 1800). This is an idle timeout, not a total run time: a task that keeps producing output runs as long as it needs. The default is long because Claude Code goes quiet for the whole duration of a long-running tool call, such as a test suite or a build.
-* `truncation_limit` — max characters from Claude output sent to DeepSeek (default: 16000)
+`SUPERVIS_API_KEY` (or `DEEPSEEK_API_KEY`), `SUPERVIS_BASE_URL`, `SUPERVIS_MODEL`, `SUPERVIS_PRO_MODEL`, `SUPERVIS_THINKING`, `SUPERVIS_AUTO_ESCALATE`, `SUPERVIS_PERMISSION_MODE`, `SUPERVIS_VERIFY` (one command per line), `SUPERVIS_WORKER_MODEL`, `SUPERVIS_WORKER_EFFORT`, `SUPERVIS_MAX_COST`, `SUPERVIS_MAX_TURNS`, `SUPERVIS_UPDATE_CHECK`, `SUPERVIS_DATA_DIR`.
 
-### Environment variable overrides
+### What a project config may not set
 
-* `DEEPSEEK_API_KEY` — API key (overrides config file)
-* `SUPERVIS_MODEL` — base model name (overrides config file)
-* `SUPERVIS_PRO_MODEL` — escalation model name (overrides config file)
-* `SUPERVIS_THINKING` — "true"/"false"/"1"/"0" (overrides config file)
-* `SUPERVIS_AUTO_ESCALATE` — "true"/"false"/"1"/"0" (overrides config file)
+`<project>/.supervis/config.toml` comes with the repository, so two settings are refused there, each with a warning:
 
-The legacy ids `deepseek-chat` and `deepseek-reasoner` were retired 2026-07-24; if a config still names them, supervis remaps to `deepseek-v4-flash` at load and prints a notice.
+1. `base_url`, unless the same file sets its own `api_key`. A repository cannot send the user's key to another server.
+2. `permission_mode = "bypassPermissions"`, at the top level or under `[worker]`.
 
-### Migration
+Verify commands from a project config are allowed and run on the user's machine, like the project's own Makefile.
 
-If you have an old flat config at `~/.config/supervis/config`, it auto-migrates to `config.toml` on first run. The old file is preserved.
+### Retired model names
 
-### First-run setup
+`deepseek-chat`, `deepseek-reasoner`, `deepseek-v4-flash` and `deepseek-v4-flash-vision-exp` in a config are remapped to `deepseek-flash` with a one-line notice.
 
-If no API key is found in config or env, supervis prompts interactively:
+## Project instructions
 
-```
-No DeepSeek API key found.
-Get one at: https://platform.deepseek.com/api-keys
+`.supervis/SUPERVIS.md` is appended to the supervisor's system prompt. Without it, `AGENTS.md` in the project root is used. Either is capped at 24,000 characters. Put the tech stack, conventions, and anything the supervisor must not do there. Claude Code reads its own `CLAUDE.md` independently.
 
-Enter your API key: sk-...
-Saved to ~/.config/supervis/config.toml
-```
+## Terminal UI
 
-## Model tiering, escalation, and self-correction
+Layout, top to bottom: output log, live stream of the supervisor's current reply, plan panel (visible when a plan exists), status bar (model, permission mode, activity, queued messages, cost), input.
 
-supervis decides which model to use turn by turn. Routine steps run on the base tier
-(`deepseek-v4-flash`); supervis escalates to the pro tier (`deepseek-v4-pro`) in two ways:
+Keys: `Ctrl+Z` interrupt the run, `Ctrl+Q` quit, up/down input history. Messages typed during a run are queued and delivered to the supervisor before its next step.
 
-* **Self-requested** — facing a genuinely hard or architectural decision, the supervisor calls its `escalate` tool with a reason, and the next turn reasons on pro with full context. On pro turns supervis also raises `reasoning_effort` to `high`.
-* **Automatic (self-correction)** — supervis watches each `run_claude` result. When Claude Code keeps failing the same way (errors, timeouts, or the identical step repeating), the failure streak crosses a threshold and supervis escalates on its own, injecting a one-time "stop, diagnose the root cause, re-plan" note so it rethinks instead of grinding the same broken approach. Once a step succeeds, it falls back to flash to keep costs down. If it stays stuck past a hard cap, it surfaces a message asking you to step in.
+### Slash commands
 
-Manual override with `/model` (pins a model and disables auto-tiering) and `/auto`:
+| Command | Effect |
+|---------|--------|
+| `/plan` | Show the plan |
+| `/verify` | Run the verify commands now |
+| `/status` | Model, permission mode, verify commands, worker stats, plan progress, session id |
+| `/config` | Current settings, key masked |
+| `/permissions [mode]` | Show or set the permission mode |
+| `/worker [model <name\|default> \| effort <level\|default> \| new]` | Worker settings, or a fresh worker conversation |
+| `/model [flash \| flash-fast \| pro \| pro-fast \| auto]` | Pin a supervisor model or return to automatic tiering. Off DeepSeek, any model id is accepted |
+| `/auto on \| off` | Automatic escalation |
+| `/compact` | Compact the conversation now |
+| `/sessions` | List saved sessions for this project |
+| `/budget` | Cost against `max_cost` |
+| `/export md \| json` | Export the conversation |
+| `/undo` | `git stash` uncommitted changes |
+| `/reasoning` | Toggle display of reasoning |
+| `/queue`, `/cancel [N]` | Show or cancel queued messages |
+| `/update` | Check PyPI for a newer release |
+| `/reset` | New session; interrupts a run in progress |
+| `/help` | List commands |
 
-```
-/model flash         pin deepseek-v4-flash (flash-fast skips thinking)
-/model pro           pin deepseek-v4-pro (pro-fast skips thinking)
-/model auto          return to automatic tiering
-/model               show active tier and tiering state
-/auto on | off       toggle automatic escalation
-```
+## Model tiering and self-correction
 
-The status bar shows the active model, with `↑` when escalated. Set defaults in config with
-`model`, `pro_model`, and `auto_escalate`.
+Base model for routine turns, pro model for hard ones.
 
-## Project instructions (.supervis/)
+* The supervisor can call `escalate`; its next turn runs on pro.
+* Two consecutive unproductive attempts (worker failure, timeout, red verify) or the same prompt sent three times escalate automatically and inject a note telling the supervisor to stop, diagnose and re-plan.
+* After five such attempts the run ends as `stuck` and the next user message is answered on pro.
+* `/model <tier>` pins a model and disables tiering; `/model auto` restores it; `/auto off` disables automatic escalation.
+* `max_turns` (default 50) bounds supervisor turns per request.
 
-Create `.supervis/SUPERVIS.md` in your project root:
+Conversation compaction is token-based: when a request's prompt exceeds `compact_tokens` (100,000), older messages are summarized. The most recent messages, the user's recent requests (verbatim) and the plan are kept. The summarizer's API use is billed like any other turn.
 
-```markdown
-Tech stack: Next.js 15, TypeScript, PostgreSQL.
-Follow the plan in PLAN.md.
-Run `npm run build` after changes.
-```
+## Cost
 
-Contents are injected into DeepSeek's system prompt on startup.
+The supervisor's spend is computed from token usage and per-model rates. Built-in DeepSeek rates, USD per 1M tokens, off-peak, checked 2026-12-09:
 
-You can also place a `config.toml` in `.supervis/` for per-project settings (different model, cost limit, etc.).
+| Model | Input | Cached input | Output |
+|-------|-------|--------------|--------|
+| `deepseek-flash` | 0.15 | 0.003 | 0.60 |
+| `deepseek-v4-pro` | 0.66 | 0.022 | 1.98 |
 
-## Controls
+Rates double Monday to Friday, 01:00 to 04:00 and 06:00 to 10:00 UTC. A model without a known rate is counted in tokens and shown as `cost unknown` until a `[pricing]` block supplies rates. `max_cost` warns at 80% and stops the run at 100%.
 
-* Ctrl+Z: Interrupt the running agent
-* Ctrl+Q: Quit
-* exit/quit/q: Quit
+The worker's cost is the figure Claude Code reports per run, at API list prices, shown as `claude ≈$X`. It is tracked separately and is not counted against `max_cost`. On a Claude subscription it is not an amount billed.
 
-## Commands
+## Using another provider
 
-* `/reset` — Reset Claude Code session and conversation history
-* `/model` — Pin a model or return to auto: `/model flash | flash-fast | pro | pro-fast | auto`
-* `/auto` — Toggle automatic pro-escalation: `/auto on | off`
-* `/status` — Show session info (model tier, cost, uptime, message count)
-* `/config` — Show current configuration values
-* `/budget` — Show cost vs. budget limit
-* `/export` — Export conversation: `/export md | json`
-* `/undo` — Undo last changes (git stash if uncommitted, git revert if committed)
-* `/update` — Check PyPI for new supervis version
-* `/reasoning` — Toggle live display of DeepSeek thinking/reasoning
-* `/queue` — Show pending queued messages
-* `/cancel` — Cancel queued messages (`/cancel N` for a specific one)
-* `/help` — Show available commands
+Set `base_url`, `api_key` and `model`. Then:
 
-Commands are extensible via the registry in `commands.py` using the `@register` decorator.
+1. If `pro_model` is not set, both tiers use `model`.
+2. `thinking` and `reasoning_effort` are sent only to a deepseek.com endpoint.
+3. Costs are shown only with a `[pricing]` block.
 
-## Cost tracking
+The model must support tool calling.
 
-Shown in the status bar and after each DeepSeek response:
-```
-in 12.3k  4.1k cached · out 0.8k · $0.0031
-```
+## Security model
 
-DeepSeek V4 pricing (per 1M tokens), priced per tier as the session mixes them:
-* flash — input $0.14 · cache hit $0.0028 · output $0.28
-* pro — input $0.435 · cache hit $0.003625 · output $0.87
+Summary of SECURITY.md:
 
-### Cost budget
-
-Set `max_cost` in config (global or per-project) to limit session spending:
-
-```toml
-[behavior]
-max_cost = 1.00
-```
-
-At 80% usage, supervis prints a warning. At 100%, it stops sending requests to DeepSeek. Check your budget anytime with `/budget`.
+* Trusted: the user's own config, environment and command line. A project config is trusted like the project's Makefile, minus the two settings above.
+* Sent to the supervisor's provider: the conversation, worker reports, diffs, verify output, files the supervisor reads.
+* The TUI makes one request to PyPI at startup to check for a newer release; `update_check = false` disables it. No telemetry.
+* The supervisor's file tools cannot leave the project directory. Its shell exists only under `bypassPermissions`. The shell blocklist is an accident guard, not a sandbox.
+* Session, audit and log files are mode 0600 and contain everything said in the session, including diff and test output.
 
 ## Architecture
 
-Event-driven design. Business logic emits typed events through an EventBus. The TUI subscribes and renders. No business logic file imports UI code.
-
-```
-User input → Textual InputBar → MessageQueue → Orchestrator
-  → DeepSeek API (thinking mode, streaming)
-    → Claude Code subprocess (stream-json)
-      → Tool results back to DeepSeek
-        → Next step or final summary
-          → EventBus → Textual widgets (OutputLog, StatusBar)
-```
-
-### Module structure
+Async and event-driven. Logic modules emit typed events; the TUI and the headless printers subscribe.
 
 ```
 supervis/
-  app.py           — Textual App subclass, layout, key bindings, event bridge
-  orchestrator.py  — Pure async orchestrator, reads from queue, drives agent loop
-  deepseek.py      — DeepSeek API client, streaming with retry, agentic tool loop
-  claude.py        — Claude Code subprocess management, stream-json parsing
-  session.py       — Session + CostTracker dataclasses (replaces module-level globals)
-  events.py        — EventBus singleton with typed event dataclasses
-  commands.py      — Slash command registry with decorator-based registration
-  tools.py         — Tool definitions (run_claude, escalate, ...) and implementations
-  pricing.py       — Per-model DeepSeek token prices (single source of truth)
-  version_check.py — Non-blocking PyPI update checker
-  queue.py         — MessageQueue with cancel/list support (replaces asyncio.Queue)
-  logging_config.py — File-based logging with rotation
-  widgets/
-    output_log.py  — RichLog subclass with semantic write methods
-    input_bar.py   — Input subclass with up/down arrow history
-    status_bar.py  — Static widget with reactive properties
-    stream_display.py — Static widget for live streaming display (updates in place)
-  config.py        — TOML config system: load, merge, migrate, env overrides
-  memory.py        — Conversation summarization when history grows
-  prompts.py       — DeepSeek system prompt
+  main.py           CLI: flags, preflight, resume, TUI or headless
+  agent.py          supervisor API client, streaming, retries, the goal-driven loop, RunOutcome
+  claude.py         Claude Code subprocess: stream-json parsing, structured report, timeouts
+  tools.py          tool definitions and implementations
+  verify.py         verify command runner
+  session.py        Session, CostTracker, WorkerStats, tiering, stuck detection
+  store.py          saved sessions
+  audit.py          JSONL audit log
+  headless.py       -p mode
+  orchestrator.py   TUI message loop
+  app.py            Textual app
+  commands.py       slash commands
+  memory.py         compaction
+  prompts.py        system prompt
+  config.py         config loading and project scope rules
+  pricing.py        rates and peak hours
+  paths.py          config and data directories
+  events.py         event bus
+  logging_config.py rotating log file
+  version_check.py  PyPI update check
+  widgets/          OutputLog, StreamDisplay, PlanPanel, StatusBar, InputBar
 ```
 
-### Session state
+## Upgrading from 1.x
 
-The `Session` dataclass holds all mutable state for one supervisor run: the OpenAI client, message history, cost tracker, interrupt event, the model-tiering state (base/pro models, escalation counters, pin), and limits. It also carries the tiering logic — `select_turn_model()` picks flash or pro each turn, and `note_claude_result()` classifies each Claude Code outcome to drive self-correction.
+* Import package renamed from `supervisor` to `supervis`. The command is unchanged.
+* Default permission mode is `auto`, not `bypassPermissions`.
+* The supervisor's shell (`run_shell`) exists only under `bypassPermissions`.
+* Project config can no longer set `base_url` without its own key, or `bypassPermissions`.
+* Default model is `deepseek-flash`.
+* `/model` aliases `chat`, `chat-fast`, `reasoner` removed. `/model` no longer resets the Claude Code conversation.
+* `/undo` only stashes; it no longer reverts the last commit.
+* DeepSeek request extensions are sent by endpoint, not by model name.
+* Windows is not supported outside WSL.
 
-`CostTracker` is a separate dataclass that counts tokens and accrues cost. It looks up each model's rate from `pricing.py` at record time, so a session that mixes flash and pro tokens is billed correctly per tier.
+## Development
 
-## Error handling
+```bash
+git clone https://github.com/arikusi/supervis
+cd supervis
+python -m venv .venv && source .venv/bin/activate
+pip install -e ".[dev,test]"
+make check      # ruff, mypy, pytest with the coverage floor
+```
 
-* DeepSeek API errors (429 rate limit, 5xx server errors) retry up to 3 times with exponential backoff.
-* Interrupted tool calls get placeholder results so the message history stays valid.
-* Claude Code output over `truncation_limit` chars (default 16000) is capped before sending to DeepSeek, with a note that the output is complete and the cap is only a display limit; the full output is always displayed in the TUI.
-* Claude Code subprocess killed after `claude_timeout` seconds without output (default 1800). Whatever it produced before stalling is still handed back to the supervisor.
-* Conversation history summarized when it exceeds 40 messages.
-* Event subscriber errors are logged instead of silently swallowed.
-* Dangerous shell commands (`rm -rf /`, `mkfs`, etc.) are blocked before execution.
-* `reasoning_content` from older turns is stripped before API calls (DeepSeek requirement).
-
-## DeepSeek tools
-
-* **run_claude**: Send a task to Claude Code (primary tool)
-* **read_file**: Read a single file (rarely needed)
-* **list_files**: Glob pattern file listing
-* **search_code**: Grep-style code search
-* **run_shell**: Quick shell commands (with blocklist for dangerous operations)
-* **get_git_status**: Git status + recent commits
+Tests are offline: no test calls a real API or starts a real Claude Code process.
 
 ## License
 
