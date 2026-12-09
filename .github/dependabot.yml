@@ -7,7 +7,7 @@ updates:
     open-pull-requests-limit: 5
     groups:
       dev-tooling:
-        patterns: ["ruff", "mypy", "pytest*", "pre-commit", "build", "twine"]
+        patterns: ["ruff", "mypy", "pytest*", "pre-commit", "build", "twine", "pip-audit"]
 
   - package-ecosystem: "github-actions"
     directory: "/"

@@ -5,14 +5,23 @@ on:
     branches: ["main"]
   pull_request:
 
+# Nothing here needs to write to the repository.
+permissions:
+  contents: read
+
+# A new push to the same branch makes the older run pointless.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   lint:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
-          python-version: "3.12"
+          python-version: "3.13"
       - run: pip install ruff
       - run: ruff check supervis/ tests/
       - run: ruff format --check supervis/ tests/
@@ -20,10 +29,10 @@ jobs:
   typecheck:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
-          python-version: "3.12"
+          python-version: "3.13"
       - run: pip install -e ".[dev]"
       - run: mypy supervis/ --ignore-missing-imports
 
@@ -34,23 +43,49 @@ jobs:
       matrix:
         python-version: ["3.10", "3.11", "3.12", "3.13", "3.14"]
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python-version }}
       - run: pip install -e ".[test]"
       # The coverage floor lives in pyproject under [tool.coverage.report].
       - run: pytest tests/ -q --cov --cov-report=term-missing
 
+  test-minimums:
+    # pyproject promises that these versions work. This is the job that keeps
+    # the promise honest: without it only the newest releases are ever tested.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pip install -e ".[test]" "openai==2.29.0" "textual==8.2.0"
+      - run: pytest tests/ -q
+
+  test-macos:
+    # macOS is listed as supported, and the worker and verify runner lean on
+    # POSIX process groups, so it gets a run of its own. It reports without
+    # blocking a merge until it has a track record.
+    runs-on: macos-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - run: pip install -e ".[test]"
+      - run: pytest tests/ -q
+
   build:
     # Catches packaging breakage before a tag makes it permanent: PyPI will not
     # let the same version be uploaded twice.
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
-          python-version: "3.12"
+          python-version: "3.13"
       - run: pip install build twine
       - run: python -m build
       - run: twine check dist/*
@@ -59,13 +94,21 @@ jobs:
           python -m venv /tmp/smoke
           /tmp/smoke/bin/pip install dist/*.whl
           /tmp/smoke/bin/supervis --version
+          /tmp/smoke/bin/supervis --help > /dev/null
+          # The package is typed; the marker has to ship or type checkers ignore it.
+          /tmp/smoke/bin/python -c "import importlib.resources as r; assert r.files('supervis').joinpath('py.typed').is_file()"
 
   audit:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
-          python-version: "3.12"
+          python-version: "3.13"
       - run: pip install pip-audit
-      - run: pip-audit --strict --desc
+      # The trailing dot matters. It makes pip-audit resolve this project's
+      # dependencies from pyproject.toml and audit those: openai, textual and
+      # everything they pull in, at the versions a fresh install gets today.
+      # Without it, the audit covers the runner's own environment and says
+      # nothing about supervis.
+      - run: pip-audit --strict --desc .

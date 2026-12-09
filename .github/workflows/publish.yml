@@ -5,6 +5,10 @@ on:
     tags:
       - "v*"
 
+# Read-only by default. The publish job asks for the one extra permission it needs.
+permissions:
+  contents: read
+
 jobs:
   # A tag push does not trigger CI (that runs on branches), so the checks are
   # repeated here. Publishing is irreversible — PyPI will not accept the same
@@ -12,8 +16,8 @@ jobs:
   verify:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
 
@@ -39,12 +43,13 @@ jobs:
     runs-on: ubuntu-latest
     environment: release
     permissions:
+      contents: read
       id-token: write  # trusted publishing
 
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
 

@@ -36,6 +36,12 @@ body:
     validations:
       required: true
 
+  - type: input
+    id: claude-version
+    attributes:
+      label: Claude Code version
+      placeholder: "output of: claude --version"
+
   - type: textarea
     id: config
     attributes:
